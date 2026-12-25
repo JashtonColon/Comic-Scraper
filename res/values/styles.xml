@@ -1,0 +1,5 @@
+<resources><color name="paper">#E6EBF1</color>
+<style name="App" parent="@android:style/Theme.Material.Light.NoActionBar">
+<item name="android:windowBackground">@color/paper</item><item name="android:colorAccent">#E8A800</item>
+<item name="android:statusBarColor">@color/paper</item>
+<item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item></style></resources>

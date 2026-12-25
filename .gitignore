@@ -1,0 +1,6 @@
+build/
+*.apk
+*.idsig
+# signing key: never commit
+*.keystore
+__pycache__/
