@@ -448,7 +448,8 @@ SOURCE_URLS_JS = r"""
   const html = document.documentElement.innerHTML.replace(/\\\//g, '/').replace(/&amp;/g, '&');
   const re = /https?:\/\/[^"'\s<>()]*batcave[^"'\s<>()]*?\.(?:jpe?g|png|webp|avif|gif)(?:\?[^"'\s<>()]*)?/gi;
   const out = [];
-  for (const m of html.matchAll(re)) if (!out.includes(m[0])) out.push(m[0]);
+  // the site's own icons and logos are in the code too: only the pages count
+  for (const m of html.matchAll(re)) if (!out.includes(m[0]) && !/android-chrome|apple-touch|favicon|\/logo|\/icons?\/|\/static\//i.test(m[0])) out.push(m[0]);
   return out;
 }
 """
