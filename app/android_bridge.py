@@ -48,11 +48,11 @@ class Keyboard:
         self.page.evaluate("""(key) => {
             const codes = {ArrowRight: 39, ArrowLeft: 37, Enter: 13, Escape: 27, PageDown: 34};
             const init = {key, code: key, keyCode: codes[key] || 0, which: codes[key] || 0, bubbles: true};
+            // one press, sent to the focused element: it bubbles up to the page like a real one
+            // (sending it to the page and the window too turned some readers two pages at once)
             const target = document.activeElement || document.body || document;
-            for (const t of [target, document, window]) {
-                t.dispatchEvent(new KeyboardEvent('keydown', init));
-                t.dispatchEvent(new KeyboardEvent('keyup', init));
-            }
+            target.dispatchEvent(new KeyboardEvent('keydown', init));
+            target.dispatchEvent(new KeyboardEvent('keyup', init));
         }""", key)
 
 
@@ -345,6 +345,7 @@ def run_single(settings_json):
     S.FOLDER_NAME = s["folder_name"].strip()
     S.FILENAME_PREFIX = s.get("filename_prefix", "").strip() or "".join(S.FOLDER_NAME.split()) or "Comic"
     S.ALL_ISSUES = bool(s.get("all_issues"))
+    S.COLLECTION = s.get("collection") or "issues"
     threading.Thread(target=_guard, args=(S.run,), daemon=True).start()
     return ""
 
@@ -542,12 +543,12 @@ def rl_search(settings_json, key, query):
     def job():
         print(f"Searching Batcave for '{query}'...")
         with S.browser_session() as (page, context, ua):
-            found = RL.batcave_search(page, query, True)
+            found = RL.batcave_search(page, query, True, max_pages=5)
         for c in found:
             c["score"] = RL.score_candidate(g, c)
         found.sort(key=lambda c: -c["score"])
         print(f"   {len(found)} results")
-        g["candidates"] = found[:15]
+        g["candidates"] = found[:50]
         _event("candidates")
     threading.Thread(target=_guard, args=(job,), daemon=True).start()
     return ""

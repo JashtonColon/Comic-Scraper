@@ -17,7 +17,8 @@ import scraper as S
 import weebcentral
 
 SOURCES = ["Batcave", "MangaDex", "WeebCentral"]
-MAX_RESULTS = 25            # per site
+MAX_RESULTS = 25            # per site (MangaDex, WeebCentral)
+BATCAVE_PAGES = 10          # Batcave shows 10 results a page: read up to 100
 
 
 def _clean(text):
@@ -27,7 +28,7 @@ def _clean(text):
 # ---------------------------------------------------------------- Batcave (needs the browser)
 def search_batcave(page, query, first_load=False):
     out = []
-    for c in readinglist.batcave_search(page, query, first_load)[:MAX_RESULTS]:
+    for c in readinglist.batcave_search(page, query, first_load, max_pages=BATCAVE_PAGES):
         out.append({"source": "Batcave", "title": c.get("title") or c.get("name") or "",
                     "year": str(c.get("year") or ""), "info": "Comic", "url": c["url"].split("#")[0]})
     return out

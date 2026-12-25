@@ -43,6 +43,7 @@ DEFAULTS = {
     "files_per_folder": "100",   # split big downloads into subfolders of this many files; 0 = never
     "search_query": "",
     "search_sites": "Batcave,MangaDex,WeebCentral",
+    "collection": "issues",      # Batcave: get "issues", "trades" (TPBs) or "both"
     "update_check": "1",         # look for a new version when the app starts
     "update_skip": "",           # a version you said to skip
 }
@@ -224,17 +225,23 @@ class App(tk.Tk):
         self.vars["start_url"].trace_add("write", lambda *_: self._check_link())
         self._check_link()
 
-        ttk.Label(dl, text="Issues").grid(row=1, column=0, sticky="w", **pad)
+        ttk.Label(dl, text="Get").grid(row=1, column=0, sticky="w", **pad)
         issues = ttk.Frame(dl)
         issues.grid(row=1, column=1, columnspan=3, sticky="w", **pad)
+        for value, text in (("issues", "Issues"), ("trades", "Trades (TPBs)"), ("both", "Both")):
+            ttk.Radiobutton(issues, text=text, value=value, variable=self.vars["collection"],
+                            command=self._toggle_all).pack(side="left", padx=(0, 10))
+        self.range_label = ttk.Label(issues, text="   Issues")
+        self.range_label.pack(side="left", padx=(6, 6))
         self.range_boxes = [
             ttk.Spinbox(issues, from_=1, to=9999, width=6, textvariable=self.vars["start_issue"]),
             ttk.Label(issues, text="  to  "),
             ttk.Spinbox(issues, from_=1, to=9999, width=6, textvariable=self.vars["end_issue"])]
         for w in self.range_boxes:
             w.pack(side="left")
-        ttk.Checkbutton(issues, text="Get every issue in this series (all issues, annuals, TPBs and specials)",
-                        variable=self.all_issues, command=self._toggle_all).pack(side="left", padx=(16, 0))
+        self.all_box = ttk.Checkbutton(issues, text="Get every one (ignores the numbers)",
+                                       variable=self.all_issues, command=self._toggle_all)
+        self.all_box.pack(side="left", padx=(16, 0))
         self._toggle_all()
 
         # each label sits on the same row as its own box; folders go Save in \ Group \ Comic name
@@ -251,7 +258,7 @@ class App(tk.Tk):
 
         self.preview = ttk.Label(dl, foreground="gray")
         self.preview.grid(row=6, column=0, columnspan=4, sticky="w", **pad)
-        for k in ("final_root", "sub_path", "folder_name", "filename_prefix", "start_issue"):
+        for k in ("final_root", "sub_path", "folder_name", "filename_prefix", "start_issue", "end_issue", "collection"):
             self.vars[k].trace_add("write", lambda *_: self._update_preview())
         self._update_preview()
 
@@ -441,6 +448,12 @@ class App(tk.Tk):
                                         "https://batcave.biz/reader/9264/60124", foreground="#c62828")
 
     def _toggle_all(self):
+        kind = self.vars["collection"].get()
+        if kind == "both":                     # issues + trades only makes sense as "everything"
+            self.all_issues.set(True)
+        if hasattr(self, "range_label"):
+            self.range_label.config(text="   Trade numbers" if kind == "trades" else "   Issues")
+            self.all_box.configure(state="disabled" if kind == "both" else "normal")
         state = "disabled" if self.all_issues.get() else "normal"
         for w in self.range_boxes:
             w.configure(state=state)
@@ -474,9 +487,14 @@ class App(tk.Tk):
         except ValueError:
             n = 1
         example = os.path.join(self._single_dir(), f"{self._prefix()}_{str(n).zfill(3)}{scraper.ARCHIVE_EXT}")
-        if self.all_issues.get():
-            self.preview.config(text=f"Files go in: {self._single_dir()}  (e.g. {self._prefix()}_001, "
-                                     f"{self._prefix()}_Annual_01, {self._prefix()} - Vol 1 TPB)")
+        kind = self.vars["collection"].get()
+        if kind == "trades":
+            which = "every trade" if self.all_issues.get() else f"trades {n} to {self.vars['end_issue'].get()}"
+            self.preview.config(text=f"Files go in: {self._single_dir()}  ({which}, each one file: "
+                                     f"e.g. {self._prefix()} - TPB {str(n).zfill(2)})")
+        elif self.all_issues.get():
+            extra = f"Trades\\{self._prefix()} - TPB 01" if kind == "both" else f"{self._prefix()}_Annual_01"
+            self.preview.config(text=f"Files go in: {self._single_dir()}  (e.g. {self._prefix()}_001, {extra})")
         else:
             self.preview.config(text=f"First file: {example}")
 
@@ -628,6 +646,7 @@ class App(tk.Tk):
         scraper.FOLDER_NAME = s["folder_name"]
         scraper.FILENAME_PREFIX = self._prefix()
         scraper.ALL_ISSUES = s["all_issues"]
+        scraper.COLLECTION = s.get("collection") or "issues"
         self._run(scraper.run)
 
     # =================================================================
@@ -1008,14 +1027,14 @@ class MatchDialog(tk.Toplevel):
         def job():
             print(f"Searching Batcave for '{q}'...")
             with scraper.browser_session() as (page, context, ua):
-                found = readinglist.batcave_search(page, q, True)
+                found = readinglist.batcave_search(page, q, True, max_pages=5)
             for c in found:
                 c["score"] = readinglist.score_candidate(g, c)
             found.sort(key=lambda c: -c["score"])
             print(f"   {len(found)} results")
 
             def show():
-                g["candidates"] = found[:15]
+                g["candidates"] = found[:50]
                 if self.winfo_exists():
                     self._fill()
             self.app.on_ui(show)

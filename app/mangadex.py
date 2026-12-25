@@ -290,6 +290,7 @@ def run():
 
     os.makedirs(folder, exist_ok=True)
     top = int(max([chapter_number(c) or 0 for c in chapters] + [len(todo)]))
+    S.tidy_into_batches(folder, top)
     for ch in todo:
         if S.STOP_REQUESTED:
             print("Stopped by user")

@@ -37,6 +37,8 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -93,6 +95,8 @@ class MainActivity : Activity() {
     private lateinit var startEdit: EditText
     private lateinit var endEdit: EditText
     private lateinit var allBox: CheckBox
+    private lateinit var rangeLabel: TextView
+    private var collection = "issues"          // Batcave: "issues", "trades" (TPBs) or "both"
     private lateinit var nameEdit: EditText
     private lateinit var groupEdit: EditText
     private lateinit var prefixEdit: EditText
@@ -333,9 +337,26 @@ class MainActivity : Activity() {
 
         startEdit = edit("1", pref("start_issue", "1"), number = true)
         endEdit = edit("1", pref("end_issue", "1"), number = true)
-        c.addView(row(label("Issues"), startEdit, label("  to"), endEdit))
+        collection = pref("collection", "issues")
+        c.addView(label("Get (Batcave)"))
+        val kinds = listOf("issues" to "Issues", "trades" to "Trades (TPBs)", "both" to "Both")
+        val group = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        kinds.forEachIndexed { i, (value, name) ->
+            group.addView(RadioButton(this).apply {
+                id = 1000 + i
+                text = name
+                isChecked = value == collection
+            })
+        }
+        group.setOnCheckedChangeListener { _, checkedId ->
+            collection = kinds.getOrNull(checkedId - 1000)?.first ?: "issues"
+            updateCollection()
+        }
+        c.addView(group)
+        rangeLabel = label("Issues")
+        c.addView(row(rangeLabel, startEdit, label("  to"), endEdit))
         allBox = CheckBox(this).apply {
-            text = "Get every issue (ignores the numbers)"
+            text = "Get every one (ignores the numbers)"
             isChecked = prefs.getBoolean("all_issues", false)
             setOnCheckedChangeListener { _, on ->
                 startEdit.isEnabled = !on
@@ -345,6 +366,8 @@ class MainActivity : Activity() {
         startEdit.isEnabled = !allBox.isChecked
         endEdit.isEnabled = !allBox.isChecked
         c.addView(allBox)
+        c.addView(label("Trades: each TPB's parts are joined into one file. The numbers pick trades (TPB 1 to 3).", 12f))
+        updateCollection()
 
         c.addView(label("Comic name (its folder)"))
         nameEdit = edit("Long Halloween", pref("folder_name"))
@@ -359,6 +382,12 @@ class MainActivity : Activity() {
         startBtn = button("Start") { startJob("run_single", settingsJson()) }
         c.addView(startBtn)
         return ScrollView(this).apply { addView(c) }
+    }
+
+    private fun updateCollection() {
+        rangeLabel.text = if (collection == "trades") "Trade numbers" else "Issues"
+        if (collection == "both") allBox.isChecked = true       // issues + trades = everything
+        allBox.isEnabled = collection != "both"
     }
 
     private fun buildReadingList(): View {
@@ -624,6 +653,7 @@ class MainActivity : Activity() {
         o.put("start_issue", startEdit.text.toString().trim())
         o.put("end_issue", endEdit.text.toString().trim())
         o.put("all_issues", allBox.isChecked)
+        o.put("collection", collection)
         o.put("folder_name", nameEdit.text.toString().trim())
         o.put("sub_path", groupEdit.text.toString().trim())
         o.put("filename_prefix", prefixEdit.text.toString().trim())
@@ -639,6 +669,7 @@ class MainActivity : Activity() {
             .putString("start_issue", startEdit.text.toString().trim())
             .putString("end_issue", endEdit.text.toString().trim())
             .putBoolean("all_issues", allBox.isChecked)
+            .putString("collection", collection)
             .putString("folder_name", nameEdit.text.toString().trim())
             .putString("sub_path", groupEdit.text.toString().trim())
             .putString("filename_prefix", prefixEdit.text.toString().trim())

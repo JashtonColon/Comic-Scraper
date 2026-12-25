@@ -30,7 +30,16 @@ You don't need Python. You only need Google Chrome or Microsoft Edge, and Edge c
 Comics are saved to `Documents\Comics` by default (change it with **Browse…**).
 Big downloads are split into subfolders of 100 (`001-100`, `101-200`, ...; reading lists use `0001-0100`)
 so folders open quickly. Change the number, or set 0 for one folder, in **Settings → Files per folder**.
-Annuals and TPBs/specials from **Get every issue** go in `Annuals` and `Other`.
+Annuals and specials from **Get every one** go in `Annuals` and `Other`.
+
+### Trades (TPBs)
+
+Some Batcave series pages list the collected editions next to the single issues, often rescanned
+with better images (Teen Titans (2003) has "_2017 Edition TPB 1 (Part 1)" and so on). Under **Get**,
+pick **Trades (TPBs)**: the numbers then pick trades (TPB 1 to 3), or tick **Get every one** for all
+of them. Batcave splits each trade into ~100-page parts; they're joined into one file per trade
+(`TeenTitans - 2017 Edition TPB 01.cbz`). **Both** gets every issue and every trade (trades go in a
+`Trades` folder).
 
 ## Updates
 
@@ -43,18 +52,18 @@ install screen. You never need to come back to this page for a new version.
 
 Don't have a link? Open the **Search** tab, type a name and pick the sites to look in (Batcave,
 MangaDex, WeebCentral). Double-click a result (tap it on Android) and it fills in the link and folder
-name on the Single series tab. Then set the issue numbers, or tick **Get every issue**, and press Start.
+name on the Single series tab. Then set the issue numbers, or tick **Get every one**, and press Start.
 
 ## Manga
 
 Paste a MangaDex title page (`https://mangadex.org/title/<id>/<name>`) or any chapter link into the
-same box. The numbers are then chapter numbers (10 to 20 also gets 10.5), and **Get every issue**
+same box. The numbers are then chapter numbers (10 to 20 also gets 10.5), and **Get every one**
 gets the whole manga. A chapter link uses that chapter's language and translation group where it can.
 MangaDex has an official API, so no browser opens for manga.
 
 WeebCentral works the same way: paste a series page (`https://weebcentral.com/series/<id>/<name>`)
 or any chapter link. Its pages are plain web pages, so Chrome only opens if the site asks you to
-verify you're human. Side stories and other unnumbered chapters go in an `Other` folder with **Get every issue**.
+verify you're human. Side stories and other unnumbered chapters go in an `Other` folder with **Get every one**.
 
 ## Reading lists
 

@@ -547,7 +547,22 @@ SEARCH_RESULTS_JS = r"""
     }
     out.push({title: year && !m ? `${name} (${year})` : title, name, year, end, url});
   }
-  return out;
+  // "Your query found 1 answers (Query results 1 - 1)": the real results come first and there are
+  // exactly that many; what follows is Batcave's "popular"/"related" filler, not search results
+  const range = marker && marker.textContent.match(/results\s+(\d+)\s*[-\u2013\u2014]\s*(\d+)/i);
+  const total = marker && marker.textContent.match(/found\s+(\d+)\s+answer/i);
+  let limit = null;
+  if (range) limit = Number(range[2]) - Number(range[1]) + 1;
+  else if (total) limit = Math.min(Number(total[1]), 10);
+  return limit !== null && limit >= 0 ? out.slice(0, limit) : out;
+}
+"""
+
+SEARCH_TOTAL_JS = r"""
+() => {
+  // "Your query found 53 answers (Query results 1 - 10)"
+  const m = (document.body ? document.body.innerText : '').match(/query found\s+(\d+)\s+answer/i);
+  return m ? Number(m[1]) : null;
 }
 """
 
@@ -679,17 +694,36 @@ def search_queries(group):
     return out
 
 
-def batcave_search(page, query, first_load=False):
-    url = f"{S.SITE_URL}/search/{quote(query, safe='')}"
+def batcave_search(page, query, first_load=False, max_pages=1):
+    """Series on Batcave matching `query`. Batcave shows 10 per page (/search/<q>/page/2/, ...);
+    up to `max_pages` pages are read, stopping early once every answer it reported is in."""
+    base = f"{S.SITE_URL}/search/{quote(query, safe='')}"
     detail(f"   searching Batcave: {query}")
-    page.goto(url, wait_until="domcontentloaded", timeout=60000)
-    try:
-        S.wait_for_reader(page, first_load, js_condition=SEARCH_DONE_JS)
-    except S.PWTimeout:
-        return []
-    time.sleep(0.5)
-    save_debug(page, "search", query)
-    return page.evaluate(SEARCH_RESULTS_JS)
+    results, seen, total = [], set(), None
+    for n in range(1, max(1, max_pages) + 1):
+        if n > 1 and S.STOP_REQUESTED:
+            break
+        page.goto(base if n == 1 else f"{base}/page/{n}/", wait_until="domcontentloaded", timeout=60000)
+        try:
+            S.wait_for_reader(page, first_load and n == 1, js_condition=SEARCH_DONE_JS)
+        except S.PWTimeout:
+            break
+        time.sleep(0.5)
+        if n == 1:
+            save_debug(page, "search", query)
+            total = page.evaluate(SEARCH_TOTAL_JS)
+            if total and max_pages > 1 and total > 10:
+                pages = min(max_pages, -(-total // 10))
+                print(f"   Batcave has {total} results: reading {pages} page{'s' if pages > 1 else ''}")
+        new = [c for c in page.evaluate(SEARCH_RESULTS_JS) if c["url"] not in seen]
+        if not new:
+            break                               # past the last page
+        for c in new:
+            seen.add(c["url"])
+        results += new
+        if total is not None and len(results) >= total:
+            break
+    return results
 
 
 def confident(cands):
@@ -1177,6 +1211,9 @@ def download(page, context, user_agent, plan, root):
         else:
             failed.append(f"{title}  ({info})")
             problem(f"   Error: {title}: {info}")
+    # comics an earlier, smaller run left in the list's main folder go into their numbered folders
+    S.tidy_into_batches(folder, len(plan["items"]), width,
+                        number_of=lambda name: int(name[:width]) if name[:width].isdigit() else None)
     pipeline = S.Pipeline(context, user_agent, done)
     try:
         for n, it in enumerate(wanted, 1):

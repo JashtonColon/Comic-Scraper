@@ -17,6 +17,7 @@ FOLDER_NAME = "Long Halloween"
 FILENAME_PREFIX = "LongHalloween"
 ARCHIVE_EXT = ".cbz"             # ZIP comic archive; works in Calibre and ComicsPlusPlus
 FILES_PER_FOLDER = 100           # split big downloads into subfolders of this many ("001-100", "101-200"); 0 = never
+COLLECTION = "issues"            # Batcave: "issues", "trades" (TPBs, HCs, omnibuses) or "both"
 ALL_ISSUES = False               # True = ignore START/END_ISSUE and download everything in the series
 
 
@@ -160,22 +161,110 @@ def batch_folder(folder, number, total, width=3, extra=""):
     return os.path.join(folder, f"{str(lo).zfill(width)}-{str(lo + n - 1).zfill(width)}")
 
 
+# "Comic_007.cbz", "Comic_Annual_03.cbz", "Manga_010.5.cbz": the number at the end of a file name
+_NUMBERED_RE = re.compile(r"_(annual_)?(\d+(?:\.\d+)?)\.(cbz|cbr|zip)$", re.I)
+
+
+def file_number(name):
+    """('annual' or '', number text without leading zeros) for a numbered comic file, else None."""
+    m = _NUMBERED_RE.search(name or "")
+    if not m:
+        return None
+    whole, _, frac = m.group(2).partition(".")
+    return ("annual" if m.group(1) else "", str(int(whole)) + (f".{frac}" if frac else ""))
+
+
+def _same_number_in(folder, filename):
+    """A comic in `folder` with the same issue number as `filename`, whatever its name starts with
+    (an earlier download with another file name prefix), or None."""
+    want = file_number(filename)
+    if not want or not os.path.isdir(folder):
+        return None
+    try:
+        for entry in os.scandir(folder):
+            if entry.is_file() and file_number(entry.name) == want:
+                return entry.path
+    except OSError:
+        pass
+    return None
+
+
+def tidy_into_batches(folder, total, width=3, number_of=None):
+    """When a download is big enough for numbered subfolders, move the comics an earlier, smaller
+    download left in the main folder into theirs, so everything lives in one place and nothing is
+    fetched twice. number_of(name) gives a file's place (default: the issue number at the end of
+    its name); annuals go in "Annuals". Returns how many files moved."""
+    n = FILES_PER_FOLDER
+    if not n or n < 1 or total <= n or not os.path.isdir(folder):
+        return 0
+    moved = 0
+    try:
+        names = [e.name for e in os.scandir(folder) if e.is_file()]
+    except OSError:
+        return 0
+    for name in names:
+        if not name.lower().endswith((".cbz", ".cbr", ".zip")) or name.endswith(".part"):
+            continue
+        if number_of:
+            num, extra = number_of(name), ""
+        else:
+            fn = file_number(name)
+            num = int(float(fn[1])) if fn else None
+            extra = "Annuals" if fn and fn[0] else ""
+        if num is None:
+            continue
+        dest_dir = batch_folder(folder, num, total, width, extra)
+        dest = os.path.join(dest_dir, name)
+        if dest_dir == folder or os.path.exists(dest):
+            continue
+        try:
+            os.makedirs(dest_dir, exist_ok=True)
+            os.replace(os.path.join(folder, name), dest)
+            moved += 1
+        except OSError:
+            pass
+    if moved:
+        print(f"Moved {moved} comic{'s' if moved != 1 else ''} already in the folder into the numbered folders")
+    return moved
+
+
 def batch_path(folder, filename, number, total, width=3, extra=""):
-    """The full path for a file (see batch_folder). A file already downloaded into the main folder
-    by an earlier run is moved into its subfolder, so it isn't downloaded again."""
+    """The full path for a file (see batch_folder). A comic already downloaded by an earlier run,
+    in the main folder or a numbered one, is found (and moved into the right folder), so it
+    isn't downloaded again, even if its file name starts differently."""
     path = os.path.join(batch_folder(folder, number, total, width, extra), filename)
     flat = os.path.join(folder, filename)
+    if os.path.exists(path):
+        return path
     if path == flat and FILES_PER_FOLDER and FILES_PER_FOLDER > 0:
         # a smaller download than last time: use the subfolder an earlier, bigger run put it in
         split = os.path.join(batch_folder(folder, number, FILES_PER_FOLDER + 1, width, extra), filename)
-        if not os.path.exists(flat) and os.path.exists(split):
+        if os.path.exists(split):
             return split
-    if path != flat and not os.path.exists(path) and os.path.exists(flat):
+        found = _same_number_in(os.path.dirname(split), filename)
+        if found:
+            return found
+    if path != flat and os.path.exists(flat):
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             os.replace(flat, path)
+            return path
         except OSError:
             return flat
+    # the same issue saved under another name: in the target folder, or still in the main folder
+    for where in dict.fromkeys([os.path.dirname(path), folder]):
+        found = _same_number_in(where, filename)
+        if not found:
+            continue
+        if os.path.dirname(found) == os.path.dirname(path):
+            return found
+        dest = os.path.join(os.path.dirname(path), os.path.basename(found))
+        try:
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            os.replace(found, dest)
+            return dest
+        except OSError:
+            return found
     return path
 
 
@@ -784,10 +873,36 @@ def series_entries(page, series_id, start_url, first_load, complete=False):
     return R.issue_map(issues) if issues else None
 
 
-def all_issue_files(bc):
-    """Everything in a series, in a sensible order, with file names:
-    issues by number, then annuals, then named entries (TPBs, specials).
-    A comic Batcave splits into parts ("(Part 1)", "(Part 2)"...) becomes one item with all part links."""
+# Collected editions on a series page: "Teen Titans (2003) _2017 Edition TPB 1 (Part 2)", "_Vol. 3",
+# "_Omnibus", "Deluxe Edition Book 2" ... (Batcave splits big ones into ~100-page parts)
+TRADE_RE = re.compile(r"\b(tpb|hc|hardcover|trade paperback|omnibus|compendium|deluxe|absolute|"
+                      r"library edition|complete collection|collection|vol(?:ume)?\.?\s*\d+|book\s+\d+)\b", re.I)
+TRADE_NUM_RE = re.compile(r"\b(tpb|hc|hardcover|omnibus|compendium|vol(?:ume)?\.?|book|collection)\s*#?\s*(\d+)\b", re.I)
+
+
+def is_trade(name):
+    return bool(TRADE_RE.search(name or ""))
+
+
+def trade_number(name):
+    """'2017 Edition TPB 3' -> 3; an unnumbered trade -> None."""
+    m = TRADE_NUM_RE.search(name or "")
+    return int(m.group(2)) if m else None
+
+
+def tidy_trade_name(name):
+    """'_2017 Edition TPB 1' -> '2017 Edition TPB 01' (no stray '_', and TPB 2 sorts before TPB 10)."""
+    name = name.strip().lstrip("_").strip()
+    return TRADE_NUM_RE.sub(lambda m: m.group(0)[:m.start(2) - m.start(0)] + m.group(2).zfill(2), name)
+
+
+def all_issue_files(bc, what="both"):
+    """Everything in a series, in a sensible order, with file names: issues by number, then annuals,
+    then trades (TPBs, HCs, omnibuses) by number, then other named entries (specials).
+    what: "both" = everything, "issues" = all but the trades, "trades" = only the trades.
+    Returns (label, stem, href, old_stem): label starts with "#", "Annual #", "Trade: " or is a name.
+    A comic Batcave splits into parts ("(Part 1)", "(Part 2)"...) becomes one item with all part links.
+    old_stem is the name an earlier version used, so files downloaded then aren't fetched again."""
     import readinglist as R
 
     def num_key(n):
@@ -799,12 +914,13 @@ def all_issue_files(bc):
 
     out, seen = [], set()
 
-    def add(label, stem, hrefs):
+    def add(label, stem, hrefs, old_stem=None):
         stem = R.safe_filename(stem)
         if stem.lower() in seen:                       # two entries with the same name
             stem = f"{stem} ({hrefs[0].rstrip('/').split('/')[-1]})"
         seen.add(stem.lower())
-        out.append((label, stem, hrefs if len(hrefs) > 1 else hrefs[0]))
+        out.append((label, stem, hrefs if len(hrefs) > 1 else hrefs[0],
+                    R.safe_filename(old_stem) if old_stem else stem))
 
     def grouped(entries, key):
         groups = {}
@@ -815,10 +931,11 @@ def all_issue_files(bc):
 
     regular = [e for e in bc["entries"] if e["explicit"] and not e["annual"]]
     annuals = [e for e in bc["entries"] if e["explicit"] and e["annual"]]
-    for n, hrefs in sorted(grouped(regular, lambda e: e["num"]), key=lambda g: num_key(g[0])):
-        add(f"#{n}", f"{FILENAME_PREFIX}_{n.zfill(3) if n.isdigit() else n}", hrefs)
-    for n, hrefs in sorted(grouped(annuals, lambda e: e["num"]), key=lambda g: num_key(g[0])):
-        add(f"Annual #{n}", f"{FILENAME_PREFIX}_Annual_{n.zfill(2) if n.isdigit() else n}", hrefs)
+    if what != "trades":
+        for n, hrefs in sorted(grouped(regular, lambda e: e["num"]), key=lambda g: num_key(g[0])):
+            add(f"#{n}", f"{FILENAME_PREFIX}_{n.zfill(3) if n.isdigit() else n}", hrefs)
+        for n, hrefs in sorted(grouped(annuals, lambda e: e["num"]), key=lambda g: num_key(g[0])):
+            add(f"Annual #{n}", f"{FILENAME_PREFIX}_Annual_{n.zfill(2) if n.isdigit() else n}", hrefs)
 
     # the series name every entry starts with, e.g. "L.E.G.I.O.N. " or "Uncanny X-Men (1963) "
     titles = [e["title"] for e in bc["entries"]]
@@ -831,9 +948,16 @@ def all_issue_files(bc):
             rest = t.split(")", 1)[1].strip()
         return R.PART_RE.sub("", rest).strip() or R.PART_RE.sub("", t).strip() or t
 
-    named = [e for e in bc["entries"] if not e["explicit"]]
-    for rest, hrefs in sorted(grouped(named, lambda e: short_name(e["title"])), key=lambda g: natural(g[0])):
-        add(rest, f"{FILENAME_PREFIX} - {rest}", hrefs)
+    named = grouped([e for e in bc["entries"] if not e["explicit"]], lambda e: short_name(e["title"]))
+    trades = [(rest, hrefs) for rest, hrefs in named if is_trade(rest)]
+    others = [(rest, hrefs) for rest, hrefs in named if not is_trade(rest)]
+    if what != "issues":
+        for rest, hrefs in sorted(trades, key=lambda g: natural(tidy_trade_name(g[0]))):
+            name = tidy_trade_name(rest)
+            add(f"Trade: {name}", f"{FILENAME_PREFIX} - {name}", hrefs, old_stem=f"{FILENAME_PREFIX} - {rest}")
+    if what != "trades":
+        for rest, hrefs in sorted(others, key=lambda g: natural(g[0])):
+            add(rest, f"{FILENAME_PREFIX} - {rest}", hrefs)
     return out
 
 
@@ -894,37 +1018,72 @@ def merge_downloaded_parts(folder, stem, count, save_path):
     return True
 
 
+def _series_dir():
+    return os.path.join(FINAL_ROOT, SUB_PATH, FOLDER_NAME) if SUB_PATH else os.path.join(FINAL_ROOT, FOLDER_NAME)
+
+
 def _issue_int(label):
     m = re.search(r"-?\d+", label or "")
     return max(1, int(m.group())) if m else 1
 
 
-def run_all(page, series_id, pipeline):
-    """Download every issue, annual and named entry (TPBs, specials) in the series."""
+def run_all(page, series_id, pipeline, what="both", trade_range=None):
+    """Download a series' entries: what="both" everything, "issues" all but the trades,
+    "trades" only the trades (TPBs, HCs, omnibuses), with trade_range=(first, last) picking
+    trades by number (TPB 1 to TPB 3)."""
     final_dir = os.path.join(FINAL_ROOT, SUB_PATH, FOLDER_NAME) if SUB_PATH else os.path.join(FINAL_ROOT, FOLDER_NAME)
     try:
         bc = series_entries(page, series_id, START_URL, True, complete=True)
         if not bc:
             problem("Couldn't read this series' issue list from Batcave. Untick 'every issue' and use a range instead.")
             return
-        files = all_issue_files(bc)
+        files = all_issue_files(bc, what)
+        if what == "trades":
+            if not files:
+                problem("Batcave doesn't list any trades (TPBs, HCs, omnibuses) on this series' page. "
+                        "Search for the trade's own name: some are listed as a series of their own.")
+                return
+            if trade_range:
+                lo, hi = trade_range
+                files = [f for f in files if (trade_number(f[0]) or 0) and lo <= trade_number(f[0]) <= hi]
+                if not files:
+                    problem(f"No trades numbered {lo} to {hi} here. Tick 'every one' to see what there is.")
+                    return
         kinds = {"issues": sum(1 for f in files if f[0].startswith("#")),
                  "annuals": sum(1 for f in files if f[0].startswith("Annual")),
-                 "others (TPBs, specials)": sum(1 for f in files if not f[0].startswith(("#", "Annual")))}
-        print(f"Batcave lists {len(files)} entries: " + ", ".join(f"{v} {k}" for k, v in kinds.items() if v))
+                 "trades": sum(1 for f in files if f[0].startswith("Trade: ")),
+                 "others (specials)": sum(1 for f in files if not f[0].startswith(("#", "Annual", "Trade: ")))}
+        print(f"Getting {len(files)} entries from Batcave: " + ", ".join(f"{v} {k}" for k, v in kinds.items() if v))
+        for f in files:
+            if f[0].startswith("Trade: ") and isinstance(f[2], list):
+                detail(f"   {f[0][7:]}: {len(f[2])} parts, joined into one file")
         skipped, first, merged = 0, False, 0
         top = max([_issue_int(f[0]) for f in files if f[0].startswith("#")] + [len(files)])
-        for n, (label, stem, href) in enumerate(files, 1):
+        if what != "trades":
+            tidy_into_batches(final_dir, top)
+        for n, (label, stem, href, old_stem) in enumerate(files, 1):
             if STOP_REQUESTED:
                 print("Stopped by user")
                 break
-            # issues by their number; annuals and TPBs/specials get a folder each
-            extra = "" if label.startswith("#") else ("Annuals" if label.startswith("Annual") else "Other")
-            path = batch_path(final_dir, stem + ARCHIVE_EXT, _issue_int(label), top, extra=extra)
-            if os.path.exists(path):
+            # issues by their number; annuals, trades and specials get a folder each
+            # (when you only get trades, they go straight in the comic's folder)
+            if label.startswith("#"):
+                extra = ""
+            elif label.startswith("Annual"):
+                extra = "Annuals"
+            elif label.startswith("Trade: "):
+                extra = "" if what == "trades" else "Trades"
+            else:
+                extra = "Other"
+            number = trade_number(label) or n if (label.startswith("Trade: ") and what == "trades") else _issue_int(label)
+            path = batch_path(final_dir, stem + ARCHIVE_EXT, number, top, extra=extra)
+            older = [batch_path(final_dir, old_stem + ARCHIVE_EXT, _issue_int(label), top, extra="Other"),
+                     os.path.join(final_dir, old_stem + ARCHIVE_EXT)] if old_stem != stem else []
+            if os.path.exists(path) or any(os.path.exists(p) for p in older):
                 skipped += 1
                 continue
-            if isinstance(href, list) and merge_downloaded_parts(final_dir, stem, len(href), path):
+            if isinstance(href, list) and (merge_downloaded_parts(final_dir, stem, len(href), path)
+                                           or (old_stem != stem and merge_downloaded_parts(final_dir, old_stem, len(href), path))):
                 merged += 1
                 continue
             new_issue_log()
@@ -969,9 +1128,17 @@ def run():
                 else:
                     problem(f"Error: {info} for issue {issue}")
             pipeline = Pipeline(context, user_agent, done)
-            if ALL_ISSUES:
-                run_all(page, series_id, pipeline)
+            what = COLLECTION if COLLECTION in ("issues", "trades", "both") else "issues"
+            if what == "trades":
+                run_all(page, series_id, pipeline, "trades",
+                        None if ALL_ISSUES else (START_ISSUE, END_ISSUE))
                 return
+            if ALL_ISSUES:
+                run_all(page, series_id, pipeline, what)
+                return
+            if what == "both":
+                problem("'Issues and trades' needs 'Get every one' ticked. Getting the issues in your range.")
+            tidy_into_batches(_series_dir(), END_ISSUE)
             links, missing = issue_links_for_range(page, series_id, START_URL, True)
             if links is None and kind == "series":
                 problem("Couldn't read the issue list from that series page.")
