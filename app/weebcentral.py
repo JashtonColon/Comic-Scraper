@@ -152,7 +152,9 @@ def run():
     try:
         try:
             series_id = series_of_chapter(site, link_id) if kind == "chapter" else link_id
-            print(f"WeebCentral: {series_title(site, series_id)}")
+            name = series_title(site, series_id)
+            print(f"WeebCentral: {name}")
+            S.SERIES_INFO = S.series_info({}, name, f"{SITE}/series/{series_id}", manga=True)
             chapters = chapter_list(site, series_id)
         except (requests.RequestException, RuntimeError, S.BrowserError) as e:
             S.problem(f"Couldn't read the chapter list from WeebCentral: {e}")
@@ -188,6 +190,7 @@ def run():
                 print(f"{ch['name']}: already there ({name})")
                 continue
             S.new_issue_log()
+            S.note_comic(save_path, Number=ch.get("chapter"), Title=None if ch.get("chapter") else ch.get("name"))
             try:
                 urls = page_urls(site, ch["id"])
                 if not urls:

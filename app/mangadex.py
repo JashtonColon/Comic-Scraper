@@ -227,6 +227,19 @@ def _fetch_page(http, url):
         return None, None
 
 
+def manga_details(api, manga_id):
+    """Writer, artist, year, summary and tags, for each chapter's ComicInfo.xml."""
+    try:
+        d = api.get(f"/manga/{manga_id}", {"includes[]": ["author", "artist"]})["data"]
+    except Exception:
+        return {}
+    a, rel = d.get("attributes") or {}, d.get("relationships") or []
+    who = lambda t: ", ".join(r["attributes"]["name"] for r in rel if r.get("type") == t and r.get("attributes"))
+    tags = [((t.get("attributes") or {}).get("name") or {}).get("en") for t in a.get("tags") or []]
+    return {"writer": who("author"), "artist": who("artist"), "year": str(a.get("year") or ""),
+            "summary": (a.get("description") or {}).get("en", ""), "genre": ", ".join(t for t in tags if t)[:200]}
+
+
 def download_chapter(api, ch, save_path):
     urls = page_urls(api, ch["id"])
     with ThreadPoolExecutor(PAGE_WORKERS) as pool:
@@ -267,6 +280,7 @@ def run():
             manga_id = link_id
             title = manga_title(api, manga_id)
         print(f"MangaDex: {title}  (language: {language})")
+        S.SERIES_INFO = S.series_info(manga_details(api, manga_id), title, f"https://mangadex.org/title/{manga_id}", manga=True)
         chapters = pick_versions(chapter_list(api, manga_id, language), preferred)
     except (requests.RequestException, RuntimeError, KeyError) as e:
         S.problem(f"Couldn't read the chapter list from MangaDex: {e}")
@@ -304,6 +318,7 @@ def run():
             print(f"{label}: already there ({name})")
             continue
         S.new_issue_log()
+        S.note_comic(save_path, Number=ch["chapter"], Title=ch.get("title") or (None if ch["chapter"] else "Oneshot"))
         try:
             ok, info = download_chapter(api, ch, save_path)
         except (requests.RequestException, RuntimeError, KeyError) as e:

@@ -15,6 +15,7 @@ import mangadex
 import weebcentral
 import search
 import updater
+import share
 
 APP_NAME = "Comic Scraper"
 FROZEN = getattr(sys, "frozen", False)          # True when running as the installed .exe
@@ -46,6 +47,7 @@ DEFAULTS = {
     "collection": "issues",      # Batcave: get "issues", "trades" (TPBs) or "both"
     "update_check": "1",         # look for a new version when the app starts
     "update_skip": "",           # a version you said to skip
+    "share": "0",                # share the comics folder with phones on this Wi-Fi (Longbox)
 }
 
 INSTALLER_APP_ID = "{6B1E3F2A-8C4D-4E7B-9A51-2F0C7D9E4B13}"   # same AppId as installer/installer.iss
@@ -192,6 +194,20 @@ class App(tk.Tk):
         ttk.Label(btns, text=f"Version {APP_VERSION}", foreground="gray").pack(side="right", padx=(0, 12))
         ttk.Checkbutton(btns, text="Show details", variable=self.verbose,
                         command=self._set_verbose).pack(side="right", padx=10)
+
+        # share the comics folder with Longbox on your phone, over Wi-Fi
+        sh = ttk.Frame(root)
+        sh.grid(row=3, column=0, sticky="ew", pady=(8, 0))
+        self.share = share.Share()
+        self.share_on = tk.BooleanVar(value=False)
+        ttk.Checkbutton(sh, text="Share with my phone (Wi-Fi)", variable=self.share_on,
+                        command=self._toggle_share).pack(side="left")
+        self.share_label = ttk.Label(sh, text="In Longbox: Get comics > Connect a library", foreground="gray")
+        self.share_label.pack(side="left", padx=10)
+        self.share_copy = ttk.Button(sh, text="Copy address", command=self._copy_share)
+        if self.vars["share"].get() == "1":
+            self.share_on.set(True)
+            self.after(500, self._toggle_share)
 
         # log
         logf = ttk.LabelFrame(root, text="Progress", padding=6)
@@ -942,7 +958,34 @@ class App(tk.Tk):
             self.on_ui(lambda: self.after(1500, self._on_close))
         self._run(job)
 
+    def _toggle_share(self):
+        if self.share_on.get():
+            try:
+                addr = self.share.start(self._save_dir())
+            except OSError as e:
+                self.share_on.set(False)
+                messagebox.showerror("Share with my phone", f"Couldn't start sharing on port {share.PORT}: {e}")
+                return
+            self.vars["share"].set("1")
+            self.share_label.config(text=f"In Longbox: Get comics > Connect a library, and paste  {addr}", foreground="#2e7d32")
+            self.share_copy.pack(side="left")
+            print(f"Sharing {self._save_dir()} with phones on this Wi-Fi at {addr}")
+            print("   If Windows asks, allow Comic Scraper on private networks.")
+        else:
+            self.share.stop()
+            self.vars["share"].set("0")
+            self.share_label.config(text="In Longbox: Get comics > Connect a library", foreground="gray")
+            self.share_copy.pack_forget()
+        save_settings(self._collect())
+
+    def _copy_share(self):
+        self.clipboard_clear()
+        self.clipboard_append(self.share.address())
+        self.share_copy.config(text="Copied")
+        self.after(1500, lambda: self.share_copy.config(text="Copy address"))
+
     def _on_close(self):
+        self.share.stop()
         save_settings(self._collect())
         if self.plan:
             readinglist.save_plan(self.plan)

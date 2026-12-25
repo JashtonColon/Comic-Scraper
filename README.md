@@ -79,6 +79,24 @@ The **Reading list** tab downloads a whole reading order into one folder, number
 3. **Download all**. Already-downloaded issues are skipped, so you can stop and continue later.
    `Reading order.txt` and `Missing issues.txt` are written into the folder.
 
+## Comic details
+
+Every comic saved has a `ComicInfo.xml` inside: series, issue number, year, publisher, writer, artist,
+summary and the page it came from (manga also says it reads right to left). Comic readers like
+Longbox, Komga, Kavita and ComicRack use it for sorting and to show the details.
+
+## Share with your phone (Longbox)
+
+Tick **Share with my phone (Wi-Fi)** at the bottom of the window. It shows an address like
+`http://192.168.1.20:8137/opds`. In Longbox on your phone, go to **Get comics**, tap **Connect a library**
+and paste it. Your comics folder shows up there, a series per folder; open one and tap **Download all**,
+and they're saved into that series' folder on the phone.
+
+The phone and PC need to be on the same Wi-Fi. The first time, Windows asks whether to let Comic Scraper
+on the network: allow it on private networks. Sharing is read-only (nothing on the PC can be changed), and
+only your comics folder can be reached, but anyone on your Wi-Fi can browse it while it's on, so turn it
+off on public Wi-Fi. It stays on next time you open the app until you untick it.
+
 ## Project layout
 
 ```
@@ -90,6 +108,7 @@ app/            the program
   weebcentral.py  manga from WeebCentral (plain web pages; Chrome only if the site asks)
   search.py       the Search tab: looks up a name on every site
   updater.py      checks GitHub Releases for a newer version (both apps)
+  share.py        "Share with my phone": the comics folder as an OPDS library on your Wi-Fi
   android_bridge.py  runs the same engine in the Android app (its built-in browser instead of Chrome)
 android/          the Android app (Kotlin screens; built by GitHub Actions)
 assets/         icon

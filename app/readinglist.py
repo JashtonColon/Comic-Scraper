@@ -1003,14 +1003,39 @@ def _cache_file(url):
     return os.path.join(CACHE_DIR, hashlib.sha1(url.encode()).hexdigest()[:16] + ".json")
 
 
+SERIES_META = {}     # a series page's details (title, publisher, writer, artist, year, summary), by its address
+
+# "Publisher: DC Comics", "Writer: Geoff Johns"... in whatever list the page uses, plus its description
+SERIES_META_JS = r"""
+() => {
+  const txt = el => (el && el.textContent || '').replace(/\s+/g, ' ').trim(), out = {};
+  const want = { publisher: /^publisher/i, writer: /^(writers?|authors?|script|story)\b/i, artist: /^(artists?|pencil(l)?ers?|pencils|art|illustrat\w*)\b/i, year: /^(year|released?|published|date|start)/i, genre: /^(genres?|tags?|categor\w*)\b/i };
+  for (const el of document.querySelectorAll('li, tr, dt, dd, p, div, span')) {
+    if (el.children.length > 8) continue;
+    const t = txt(el); if (!t || t.length > 240) continue;
+    const m = t.match(/^([A-Za-z ()/]{3,24}?)\s*:\s*(.+)$/); if (!m) continue;
+    for (const [k, re] of Object.entries(want)) if (!out[k] && re.test(m[1].trim())) out[k] = m[2].trim().slice(0, 200);
+  }
+  const ps = [...document.querySelectorAll('[class*="desc"], [class*="summary"], [itemprop="description"], article p, .content p')].map(txt).filter(t => t.length > 80 && t.length < 3000 && !/reader|chapter/i.test(t.slice(0, 20)));
+  const og = document.querySelector('meta[property="og:description"], meta[name="description"]');
+  out.summary = ps.sort((a, b) => b.length - a.length)[0] || (og && og.content || '').trim();
+  const h = document.querySelector('h1'); out.title = h ? txt(h) : '';
+  return out;
+}
+"""
+
+
 def batcave_series_issues(page, url, first_load=False, force=False):
-    """Every issue on a Batcave series page as [[title, reader_url], ...]. Clicks through all pages."""
+    """Every issue on a Batcave series page as [[title, reader_url], ...]. Clicks through all pages.
+    The page's details go in SERIES_META[url]."""
     path = _cache_file(url)
     if not force:
         try:
             with open(path, encoding="utf-8") as f:
                 cached = json.load(f)
             if time.time() - cached["time"] < CACHE_DAYS * 86400 and cached["issues"]:
+                if cached.get("meta"):
+                    SERIES_META[url.split("#")[0]] = cached["meta"]
                 return cached["issues"]
         except (OSError, ValueError, KeyError):
             pass
@@ -1049,9 +1074,14 @@ def batcave_series_issues(page, url, first_load=False, force=False):
         if not changed:
             break
     issues = [[t, h] for h, t in found.items()]
+    try:
+        meta = page.evaluate(SERIES_META_JS)
+    except Exception:
+        meta = {}
+    SERIES_META[url.split("#")[0]] = meta
     os.makedirs(CACHE_DIR, exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
-        json.dump({"time": time.time(), "url": url, "issues": issues}, f)
+        json.dump({"time": time.time(), "url": url, "issues": issues, "meta": meta}, f)
     return issues
 
 
@@ -1200,6 +1230,7 @@ def download(page, context, user_agent, plan, root):
             f.write(f"{str(it['pos']).zfill(width)}  {it['title']}\n")
 
     maps, first = {}, True
+    S.SERIES_INFO = {}                 # each comic gets its own series below
     saved = skipped = 0
     missing, failed = [], []
 
@@ -1244,6 +1275,10 @@ def download(page, context, user_agent, plan, root):
                 continue
             S.new_issue_log()
             print(f"[{n}/{len(wanted)}] {it['title']}...")
+            m = g["match"]
+            S.note_comic(path, Series=re.sub(r"\s*\(\d{4}\)\s*$", "", gtitle(g)) + (" Annual" if g.get("annual") and "annual" not in gtitle(g).lower() else ""),
+                         Number=it["num"], Year=m.get("year"), Volume=m.get("year"), Web=m.get("url"),
+                         Notes=f"Saved by Comic Scraper: {plan['name']}, #{it['pos']} in reading order")
             pipeline.add(it["title"], reader, path, page, first)
             first = False
     finally:

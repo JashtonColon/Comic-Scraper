@@ -614,6 +614,67 @@ def fetch_pages(urls, referer, session):
         return list(ex.map(lambda pair: download_with_requests(session, pair[0], pair[1]), zip(urls, refs)))
 
 
+# ---- comic details: a ComicInfo.xml inside each comic (series, number, year, writer...), the
+#      format comic readers like Longbox, Komga and ComicRack read ----
+SERIES_INFO = {}        # the series being downloaded: Series, Year, Publisher, Writer, Penciller, Genre, Summary, Web, Manga
+_INFO_FOR = {}          # one comic's own fields (Number, Title, Format...), by where it's saved
+INFO_ORDER = ["Title", "Series", "Number", "Volume", "Summary", "Notes", "Year", "Writer", "Penciller", "Publisher",
+              "Genre", "Web", "PageCount", "LanguageISO", "Format", "Manga"]
+
+
+def _key(path):
+    return os.path.normcase(os.path.abspath(path))
+
+
+def note_comic(save_path, **fields):
+    """Details for the comic that will be saved at save_path (added to SERIES_INFO's)."""
+    _INFO_FOR[_key(save_path)] = {k: v for k, v in fields.items() if v not in (None, "")}
+
+
+def label_fields(label):
+    """'#5' -> Number 5; 'Annual #2' -> an annual; 'Trade: 2017 Edition TPB 01' -> a TPB by name."""
+    label = str(label)
+    m = re.match(r"^#\s*(.+)$", label)
+    if m:
+        return {"Number": m.group(1)}
+    m = re.match(r"^Annual\s*#?\s*(.+)$", label, re.I)
+    if m:
+        return {"Number": m.group(1), "_annual": True}
+    if label.startswith("Trade: "):
+        return {"Title": label[7:], "Format": "TPB"}
+    if re.fullmatch(r"\d+(\.\d+)?", label):
+        return {"Number": label}
+    return {"Title": label, "Format": "Special"}
+
+
+def comic_info_xml(fields, pages=None):
+    f = {k: str(v).strip() for k, v in fields.items() if v not in (None, "") and not k.startswith("_")}
+    if fields.get("_annual") and f.get("Series") and "annual" not in f["Series"].lower():
+        f["Series"] += " Annual"
+    if pages:
+        f["PageCount"] = str(pages)
+    f.setdefault("LanguageISO", "en")
+    f.setdefault("Notes", "Saved by Comic Scraper")
+    esc = lambda s: re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+    rows = [f"  <{k}>{esc(f[k])}</{k}>" for k in INFO_ORDER if k in f]
+    return ('<?xml version="1.0" encoding="utf-8"?>\n<ComicInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
+            'xmlns:xsd="http://www.w3.org/2001/XMLSchema">\n' + "\n".join(rows) + "\n</ComicInfo>\n")
+
+
+def series_info(meta, title, url, manga=False):
+    """SERIES_INFO from a series page's details. 'Teen Titans (2003)' -> Series 'Teen Titans', Year 2003."""
+    meta = meta or {}
+    title = (title or meta.get("title") or "").strip()
+    m = re.match(r"^(.*?)\s*\((\d{4})[^)]*\)\s*$", title)
+    year = m.group(2) if m else (re.search(r"(\d{4})", str(meta.get("year") or "")) or [None, None])[1]
+    out = {"Series": m.group(1) if m else title, "Year": year, "Volume": year, "Publisher": meta.get("publisher"),
+           "Writer": meta.get("writer"), "Penciller": meta.get("artist"), "Genre": meta.get("genre"),
+           "Summary": (meta.get("summary") or "")[:3000], "Web": url}
+    if manga:
+        out["Manga"] = "YesAndRightToLeft"
+    return {k: v for k, v in out.items() if v}
+
+
 def save_cbz(results, save_path):
     valid_pages = [p for p in results if p[1] is not None]
     if not valid_pages:
@@ -621,9 +682,13 @@ def save_cbz(results, save_path):
     os.makedirs(os.path.dirname(save_path) or ".", exist_ok=True)
     tmp_path = save_path + ".part"          # so a cancelled download never looks finished
     width = max(3, len(str(len(valid_pages))))     # 4 digits for joined TPBs over 999 pages
+    fields = dict(SERIES_INFO)
+    fields.update(_INFO_FOR.pop(_key(save_path), {}))
     with zipfile.ZipFile(tmp_path, "w") as archive:
         for idx, (ext, content) in enumerate(valid_pages):
             archive.writestr(f"{str(idx + 1).zfill(width)}{ext}", content)
+        if fields.get("Series") or fields.get("Title"):
+            archive.writestr("ComicInfo.xml", comic_info_xml(fields, len(valid_pages)))
     os.replace(tmp_path, save_path)
     missing = len(results) - len(valid_pages)
     note = f", {missing} missing" if missing else ""
@@ -760,6 +825,7 @@ def process_issue(issue_num, series_id, start_issue_id, page, context, user_agen
     new_issue_log()
     print(f"Issue {issue_num} of {END_ISSUE}...")
 
+    note_comic(final_save_path, Number=str(issue_num))
     if pipeline:
         pipeline.add(issue_num, active_url, final_save_path, page, first_load)
         return True, None            # reported when its download finishes
@@ -855,9 +921,11 @@ def series_entries(page, series_id, start_url, first_load, complete=False):
     or None if the list can't be read. complete=True prefers the full series page over any
     issue list shown on the reader page itself."""
     import readinglist as R          # shares the series-page reader with reading lists
+    global SERIES_INFO
     series_url = series_page_url(start_url)
     if series_url:                   # they pasted the series page itself
         issues = R.batcave_series_issues(page, series_url, first_load)
+        SERIES_INFO = series_info(R.SERIES_META.get(series_url.split("#")[0]), None, series_url.split("#")[0])
         return R.issue_map(issues) if issues else None
     page.goto(start_url, wait_until="domcontentloaded", timeout=60000)
     try:
@@ -869,6 +937,7 @@ def series_entries(page, series_id, start_url, first_load, complete=False):
     issues = []
     if found["series"] and (complete or not on_reader):
         issues = R.batcave_series_issues(page, found["series"])
+        SERIES_INFO = series_info(R.SERIES_META.get(found["series"].split("#")[0]), None, found["series"].split("#")[0])
     issues = issues or on_reader
     return R.issue_map(issues) if issues else None
 
@@ -1088,6 +1157,7 @@ def run_all(page, series_id, pipeline, what="both", trade_range=None):
                 continue
             new_issue_log()
             print(f"[{n}/{len(files)}] {label}...")
+            note_comic(path, **label_fields(label))
             pipeline.add(label, href, path, page, first)
         if merged:
             print(f"Joined {merged} comics from parts you'd already downloaded")
@@ -1100,8 +1170,10 @@ def run_all(page, series_id, pipeline, what="both", trade_range=None):
 
 def run():
     """Run a full scrape using the settings at the top of this file (or the ones the app set)."""
-    global STOP_REQUESTED
+    global STOP_REQUESTED, SERIES_INFO
     STOP_REQUESTED = False
+    SERIES_INFO = {}
+    _INFO_FOR.clear()
     if "mangadex.org" in START_URL.lower():
         import mangadex                    # manga: uses MangaDex's own API, no browser needed
         mangadex.run()
@@ -1140,6 +1212,8 @@ def run():
                 problem("'Issues and trades' needs 'Get every one' ticked. Getting the issues in your range.")
             tidy_into_batches(_series_dir(), END_ISSUE)
             links, missing = issue_links_for_range(page, series_id, START_URL, True)
+            if not SERIES_INFO:
+                SERIES_INFO = {"Series": FOLDER_NAME}
             if links is None and kind == "series":
                 problem("Couldn't read the issue list from that series page.")
                 return
