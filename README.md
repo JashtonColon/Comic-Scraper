@@ -79,6 +79,28 @@ The **Reading list** tab downloads a whole reading order into one folder, number
 3. **Download all**. Already-downloaded issues are skipped, so you can stop and continue later.
    `Reading order.txt` and `Missing issues.txt` are written into the folder.
 
+## Site rules (rules/sites.json)
+
+The parts of the sites that change (Batcave's address, which links on a reader page are the pages,
+the MangaDex and WeebCentral addresses) live in `rules/sites.json` in this repository. Comic Scraper
+(PC and Android) and Longbox fetch it from GitHub when they start and keep the last good copy, so when
+a site moves or changes, **editing that one file on GitHub fixes all three apps, with no new release**.
+
+- `batcave.site`: Batcave's address. If it moves, put the new one here and keep the old one in `batcave.hosts`, so pasted old links still work.
+- `batcave.pageImage`: text every page picture's address contains (now `batcave`, from `img.batcave.biz`).
+- `batcave.pageLinksIgnore`: a pattern for links in the reader's code that aren't pages (icons, logos).
+- `batcave.searchPages`: how many search pages to read (10 results each).
+- `mangadex.api`, `mangadex.site`, `weebcentral.site`, `leagueofcomicgeeks.site`: their addresses.
+- `notice`: a message both apps show (e.g. "Batcave is down today"). Leave it "" for none.
+- Change `updated` to today's date when you edit it.
+
+It's data only: addresses must be `https://`, patterns must be valid, and anything wrong is ignored
+(the app keeps the rest), so a bad edit can't break the apps. Keep `DEFAULTS` in `app/rules.py` (and
+in Longbox's `assets/rules.js`) the same as this file; they're used when GitHub can't be reached.
+
+**Check the sites** (main window; Settings on Android) takes a quick look at Batcave, MangaDex,
+WeebCentral and League of Comic Geeks, to tell whether a problem is the site or the app.
+
 ## Comic details
 
 Every comic saved has a `ComicInfo.xml` inside: series, issue number, year, publisher, writer, artist,
@@ -109,6 +131,7 @@ app/            the program
   search.py       the Search tab: looks up a name on every site
   updater.py      checks GitHub Releases for a newer version (both apps)
   share.py        "Share with my phone": the comics folder as an OPDS library on your Wi-Fi
+  rules.py        the site rules (rules/sites.json) and Check the sites
   android_bridge.py  runs the same engine in the Android app (its built-in browser instead of Chrome)
 android/          the Android app (Kotlin screens; built by GitHub Actions)
 assets/         icon

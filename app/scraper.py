@@ -65,6 +65,7 @@ import time
 import zipfile
 import requests
 from concurrent.futures import ThreadPoolExecutor
+import rules
 try:
     from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 except ImportError:                     # the Android app has no Playwright: android_bridge drives a WebView
@@ -444,12 +445,14 @@ def wait_for_reader(page, first_load, selector=READER_SELECTOR, js_condition=Non
 
 # Image links that appear anywhere in the reader page's code (often the full list is there)
 SOURCE_URLS_JS = r"""
-() => {
+(r) => {
+  // r: from the site rules (rules.py): the text in a page picture's address, and the links to ignore
+  const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const html = document.documentElement.innerHTML.replace(/\\\//g, '/').replace(/&amp;/g, '&');
-  const re = /https?:\/\/[^"'\s<>()]*batcave[^"'\s<>()]*?\.(?:jpe?g|png|webp|avif|gif)(?:\?[^"'\s<>()]*)?/gi;
-  const out = [];
+  const re = new RegExp(`https?:\\/\\/[^"'\\s<>()]*${esc(r.image)}[^"'\\s<>()]*?\\.(?:jpe?g|png|webp|avif|gif)(?:\\?[^"'\\s<>()]*)?`, 'gi');
+  const skip = new RegExp(r.ignore, 'i'), out = [];
   // the site's own icons and logos are in the code too: only the pages count
-  for (const m of html.matchAll(re)) if (!out.includes(m[0]) && !/android-chrome|apple-touch|favicon|\/logo|\/icons?\/|\/static\//i.test(m[0])) out.push(m[0]);
+  for (const m of html.matchAll(re)) if (!out.includes(m[0]) && !skip.test(m[0])) out.push(m[0]);
   return out;
 }
 """
@@ -462,7 +465,7 @@ def urls_from_source(page, data, found):
     if not total or not found:
         return None
     try:
-        listed = page.evaluate(SOURCE_URLS_JS)
+        listed = page.evaluate(SOURCE_URLS_JS, rules.js())
     except Exception:
         return None
     # the code also contains the <img> tags already on the page; keep each link once, in order
@@ -499,7 +502,7 @@ def collect_image_urls(page, url, first_load=False):
         data = page.evaluate(COLLECT_JS)
         before = len(found)
         for num, src in data["pages"]:
-            if src and not src.startswith("data:") and "batcave" in src and num not in found:
+            if src and not src.startswith("data:") and rules.js()["image"] in src and num not in found:
                 found[num] = src
         if first_pass:
             first_pass = False

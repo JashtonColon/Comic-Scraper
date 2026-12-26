@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "updated": "2026-12-26",
+  "notice": "",
+  "batcave": {
+    "site": "https://batcave.biz",
+    "hosts": [
+      "batcave.biz"
+    ],
+    "pageImage": "batcave",
+    "pageLinksIgnore": "android-chrome|apple-touch|favicon|/logo|/icons?/|/static/",
+    "searchPages": 10
+  },
+  "mangadex": {
+    "api": "https://api.mangadex.org",
+    "site": "https://mangadex.org"
+  },
+  "weebcentral": {
+    "site": "https://weebcentral.com"
+  },
+  "leagueofcomicgeeks": {
+    "site": "https://leagueofcomicgeeks.com"
+  }
+}

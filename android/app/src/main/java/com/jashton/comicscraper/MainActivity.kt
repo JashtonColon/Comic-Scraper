@@ -152,6 +152,8 @@ class MainActivity : Activity() {
                 mod.callAttr("init", webBridge, ui, log, filesDir.absolutePath)
                 engine = mod
                 appendLog("Ready.\n")
+                // a message from the site rules on GitHub ("Batcave is down today"), once they've been fetched
+                main.postDelayed({ call("site_notice") { n -> if (n.isNotBlank() && !n.startsWith("Error")) { appendLog("Note: $n\n"); toast(n) } } }, 8000)
                 if (prefs.getBoolean("update_check", true)) {
                     main.postDelayed({ checkUpdates(false) }, 3000)
                 }
@@ -557,6 +559,13 @@ class MainActivity : Activity() {
             setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("update_check", on).apply() }
         })
         c.addView(button("Check for updates now") { checkUpdates(true) })
+
+        c.addView(label("Sites", 15f, true, Color.BLACK))
+        c.addView(label("A quick look at Batcave, MangaDex, WeebCentral and League of Comic Geeks, to tell whether a problem is the site or the app.", 12f))
+        c.addView(button("Check the sites") {
+            toast("Checking the sites...")
+            call("check_sites") { alert(it) }
+        })
 
         c.addView(label("Browser", 15f, true, Color.BLACK))
         c.addView(button("Show the built-in browser") { showBrowser(true) })

@@ -16,6 +16,7 @@ import weebcentral
 import search
 import updater
 import share
+import rules
 
 APP_NAME = "Comic Scraper"
 FROZEN = getattr(sys, "frozen", False)          # True when running as the installed .exe
@@ -156,6 +157,13 @@ class App(tk.Tk):
                 self._show_plan(saved)
         self.after(100, self._drain_log)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        # site rules: the saved copy now, then the newest from GitHub
+        rules.load_cached()
+        self._show_notice()
+        def fetch_rules():
+            msg = rules.refresh()
+            self.ui_q.put(lambda: (self._show_notice(), self._quiet_note(msg)))
+        threading.Thread(target=fetch_rules, daemon=True).start()
         if self.vars["update_check"].get() == "1":
             self.after(3000, lambda: threading.Thread(target=self._auto_update_check, daemon=True).start())
 
@@ -190,10 +198,16 @@ class App(tk.Tk):
         self.stop_btn = ttk.Button(btns, text="Stop", command=self._stop, state="disabled")
         self.stop_btn.pack(side="left")
         ttk.Button(btns, text="Open folder", command=self._open_folder).pack(side="left", padx=6)
+        self.check_btn = ttk.Button(btns, text="Check the sites", command=self._check_sites)
+        self.check_btn.pack(side="left")
         ttk.Button(btns, text="Settings", command=self._open_settings).pack(side="right")
         ttk.Label(btns, text=f"Version {APP_VERSION}", foreground="gray").pack(side="right", padx=(0, 12))
         ttk.Checkbutton(btns, text="Show details", variable=self.verbose,
                         command=self._set_verbose).pack(side="right", padx=10)
+
+        # a message from the site rules on GitHub ("Batcave is down today"), when there is one
+        self.notice = ttk.Label(root, text="", foreground="#c62828", wraplength=760, justify="left")
+        self.notice.grid(row=4, column=0, sticky="ew", pady=(6, 0))
 
         # share the comics folder with Longbox on your phone, over Wi-Fi
         sh = ttk.Frame(root)
@@ -957,6 +971,30 @@ class App(tk.Tk):
                              creationflags=flags, close_fds=True)
             self.on_ui(lambda: self.after(1500, self._on_close))
         self._run(job)
+
+    def _show_notice(self):
+        n = rules.current().get("notice") or ""
+        self.notice.config(text=("Note: " + n) if n else "")
+
+    def _quiet_note(self, msg):
+        if self.verbose.get() or not msg.startswith("Site rules from GitHub"):
+            print(msg)
+
+    def _check_sites(self):
+        """A quick look at Batcave, MangaDex, WeebCentral and League of Comic Geeks."""
+        self.check_btn.config(state="disabled", text="Checking...")
+        print("Checking the sites...")
+        def work():
+            res = rules.check_sites()
+            text = rules.check_text(res)
+            def done():
+                self.check_btn.config(state="normal", text="Check the sites")
+                print(text)
+                bad = [n for n, ok, _ in res if not ok]
+                (messagebox.showwarning if bad else messagebox.showinfo)(
+                    "Check the sites", ("Problems with " + ", ".join(bad) + ".\n\n" if bad else "All the sites are working.\n\n") + text)
+            self.ui_q.put(done)
+        threading.Thread(target=work, daemon=True).start()
 
     def _toggle_share(self):
         if self.share_on.get():

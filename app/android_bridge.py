@@ -24,6 +24,7 @@ import scraper as S
 import readinglist as RL
 import mangadex
 import weebcentral
+import rules
 
 WEB = None          # the Kotlin WebBridge
 _UI = None          # Kotlin callback: _UI.event(name) tells the screen to refresh something
@@ -93,8 +94,10 @@ class Request:
 
 
 class Context:
-    COOKIE_SITES = ("https://batcave.biz", "https://leagueofcomicgeeks.com", "https://weebcentral.com",
-                    "https://mangadex.org")
+    @property
+    def COOKIE_SITES(self):          # from the site rules, so a new Batcave address works too
+        r = rules.current()
+        return tuple(["https://" + h for h in r["batcave"]["hosts"]] + [r["leagueofcomicgeeks"]["site"], r["weebcentral"]["site"], r["mangadex"]["site"]])
 
     def __init__(self, page):
         self.page = page
@@ -256,6 +259,18 @@ def init(web, ui, log, files_dir):
     S.USE_MY_CHROME = True         # "our own browser": wait_for_reader shows it for human checks
     S.HIDE_CHROME = True
     sys.stdout = sys.stderr = LogWriter(log)
+    rules.load_cached()                     # site rules: the saved copy now, the newest from GitHub soon
+    threading.Thread(target=lambda: rules.refresh(), daemon=True).start()
+
+
+def site_notice():
+    """A message from the site rules on GitHub, or ""."""
+    return rules.current().get("notice") or ""
+
+
+def check_sites():
+    """A quick look at each site, as lines of text (runs on a worker thread)."""
+    return rules.check_text(rules.check_sites())
 
 
 def _event(name):
