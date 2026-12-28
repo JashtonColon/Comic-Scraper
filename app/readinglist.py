@@ -1,5 +1,5 @@
-"""Reading lists: turn a League of Comic Geeks list (or pasted list text) into one
-download where every issue lands in a single folder, numbered in reading order.
+"""Reading lists: turn a League of Comic Geeks list, a comicbookreadingorders.com reading
+order (or pasted list text) into one download where every issue lands in a single folder, numbered in reading order.
 
 Steps (the app window runs each one for you):
   1. load_from_link / load_from_text  -> a Plan: every issue in order, grouped by series
@@ -17,6 +17,7 @@ import re
 import time
 from urllib.parse import quote
 
+import rules
 import scraper as S
 from scraper import detail, problem
 
@@ -44,6 +45,8 @@ def norm_title(title):
 def norm_num(num):
     """'1,000,000', '1m' and '1000000' are the same issue; '007' is '7'."""
     n = str(num).lower().replace(",", "").strip().lstrip("#")
+    # Marvel's "#24.NOW" and "#8.INH" are plain #24 and #8 with a banner (".1" and ".MU" are other comics)
+    n = re.sub(r"^(\d+)\.(now|inh)$", r"\1", n)
     if n in ("1m", "one million", "1000000"):
         return "1000000"
     if re.fullmatch(r"\d+", n):
@@ -250,11 +253,128 @@ def _locg_ready(page, url, first_load=True):
     S.wait_for_reader(page, first_load, js_condition="() => document.querySelector('#comic-list, li.issue, .title')")
 
 
-def load_from_link(page, url):
-    """Read a League of Comic Geeks list page, in its own order."""
-    if "leagueofcomicgeeks.com" not in url or "/lists/" not in url:
-        raise ValueError("That isn't a League of Comic Geeks list link.\n"
-                         "It should look like https://leagueofcomicgeeks.com/profile/<name>/lists/<number>/<title>")
+# =====================================================================
+#  Comic Book Reading Orders (comicbookreadingorders.com)
+# =====================================================================
+
+# There's something to read (or a "Patreon exclusive" card, or a page with no order on it at all)
+CBRO_READY_JS = """() => !!document.querySelector('ol.issues, .lockcard, a[href="/guides/"]')"""
+
+CBRO_ISSUES_JS = "() => document.querySelectorAll('ol.issues li.issue').length"
+
+# The order on the open page, top to bottom. events: also read the event orders it links to
+# ("Read Infinity here") and put their issues where the link is.
+CBRO_JS = r"""
+async (events) => {
+  // a title without the hidden "(limited series)" and the "Patreon" tag
+  const txt = el => { if (!el) return ''; const c = el.cloneNode(true); c.querySelectorAll('.sr, .sub, .patreon-tag').forEach(x => x.remove());
+    return c.textContent.replace(/\s+/g, ' ').trim(); };
+  const issue = li => ({title: txt(li.querySelector('.issue-title')), year: Number(((li.querySelector('.year') || {}).textContent || '').replace(/\D/g, '').slice(0, 4)) || null});
+  const issues = d => [...d.querySelectorAll('ol.issues li.issue')].map(issue).filter(x => x.title);
+  const items = [], links = [];
+  for (const li of document.querySelectorAll('ol.issues > li')) {
+    if (li.classList.contains('issue')) { const x = issue(li); if (x.title) items.push(x); }
+    else if (li.classList.contains('evrow')) {
+      const a = li.querySelector('.ev-line a[href], a[href]'); if (!a) continue;
+      const ev = {title: txt(a), url: new URL(a.getAttribute('href'), location.href).href, count: Number(((li.querySelector('.tip') || {}).textContent || '').match(/(\d+)\s+issue/)?.[1]) || 0, added: 0};
+      links.push(ev);
+      if (events && new URL(ev.url).origin === location.origin) {
+        try { const r = await fetch(ev.url); if (r.ok) { const got = issues(new DOMParser().parseFromString(await r.text(), 'text/html')); ev.added = got.length; items.push(...got); } }
+        catch (e) { /* told below: added stays 0 */ }
+      }
+    }
+  }
+  return {name: txt(document.querySelector('main h1, h1')), items, events: links, locked: !!document.querySelector('[data-locked], .lockcard'), order: !!document.querySelector('ol.issues')};
+}
+"""
+
+VOLUME_RE = re.compile(r"\s+Vol(?:ume)?\.?\s*\d+\b", re.I)
+
+
+def cbro_site():
+    return rules.current()["comicbookreadingorders"]["site"]
+
+
+def is_cbro(url):
+    host = re.escape(cbro_site().split("//")[1])
+    return bool(re.match(rf"\s*(?:https?://)?(?:www\.)?(?:{host}|comicbookreadingorders\.com)(?:[/?#]|\s*$)", url or "", re.I))
+
+
+def is_locg_list(url):
+    return "leagueofcomicgeeks.com" in (url or "") and "/lists/" in url
+
+
+def cbro_plan(name, rows, url):
+    """rows: [{'title', 'year'}] in reading order. The site gives each issue's year and names later
+    volumes ("Avengers Vol. 5 #1"); Batcave has "Avengers (2012-2015)", so the row keeps the volume
+    in its name but searches as plain "Avengers", and the years pick the right one."""
+    items, seen = [], set()
+    for r in rows:
+        key = (r["title"].lower(), r.get("year"))
+        if key in seen:                     # an event lists an issue the order already has
+            continue
+        seen.add(key)
+        # 1 January of its year: only a year that hasn't started yet counts as "not out"
+        date = int(datetime.datetime(r["year"], 1, 1, tzinfo=datetime.timezone.utc).timestamp()) if r.get("year") else None
+        items.append({"title": r["title"], "date": date})
+    plan = build_plan(name, items, {"type": "link", "url": url})
+    for g in plan["groups"].values():
+        plain = re.sub(r"\s+", " ", VOLUME_RE.sub(" ", g["name"])).strip()
+        if plain and plain != g["name"]:
+            g["title"] = plain
+        g["volumes_checked"] = VOLUME_VERSION       # the site already says which volume it is
+    return plan
+
+
+def load_from_cbro(page, url, events=False):
+    """Read a reading order from comicbookreadingorders.com. events: put in the issues of the events it links to."""
+    path = re.sub(r"^\s*(?:https?://)?[^/?#\s]+", "", url).split("#")[0].split("?")[0].strip()
+    url = cbro_site() + (path or "/")
+    print("Reading the order from Comic Book Reading Orders...")
+    page.goto(url, wait_until="domcontentloaded", timeout=60000)
+    S.wait_for_reader(page, True, js_condition=CBRO_READY_JS)
+    data = page.evaluate(CBRO_JS, False)
+    if data["locked"] and not data["items"]:        # a signed-in supporter's list fills in after a moment
+        for _ in range(12):
+            time.sleep(0.5)
+            if S.STOP_REQUESTED or page.evaluate(CBRO_ISSUES_JS):
+                break
+        data = page.evaluate(CBRO_JS, False)
+    if not data["items"]:
+        if data["locked"]:
+            raise ValueError("That reading order is only for the site's Patreon supporters, so there's no list to read.\n"
+                             "The ones without a Patreon tag work.")
+        raise ValueError("There's no reading order on that page.\nOpen one on comicbookreadingorders.com "
+                         "(a guide, event or character) and paste its link.")
+    if events and data["events"]:
+        print(f"Adding the events it links to ({len(data['events'])})...")
+        data = page.evaluate(CBRO_JS, True)
+    # a list with its events is numbered differently, so it gets its own name and folder
+    added = [e for e in data["events"] if e["added"]]
+    plan = cbro_plan(data["name"] + (" (with events)" if added else ""), data["items"], url)
+    plan["events"] = data["events"]
+    print(f"Found {len(plan['items'])} issues across {len(plan['groups'])} series.")
+    for e in data["events"]:
+        if e["added"]:
+            detail(f"   {e['title']}: {e['added']} issues added")
+        elif events:
+            problem(f"   Couldn't add {e['title']}: its reading order couldn't be read ({e['url']})")
+    left = [e for e in data["events"] if not e["added"]]
+    if left and not events:
+        print("   Not included: it also says to read " + ", ".join(
+            e["title"] + (f" ({e['count']} issues)" if e["count"] else "") for e in left)
+            + ".\n   To put them in their place in the order, tick 'Add linked events' and load it again.")
+    return merge_saved_matches(plan)
+
+
+def load_from_link(page, url, events=False):
+    """Read a League of Comic Geeks list or a Comic Book Reading Orders page, in its own order."""
+    if is_cbro(url):
+        return load_from_cbro(page, url, events)
+    if not is_locg_list(url):
+        raise ValueError("That isn't a reading list link. It should look like one of these:\n"
+                         "https://comicbookreadingorders.com/guides/<name>/\n"
+                         "https://leagueofcomicgeeks.com/profile/<name>/lists/<number>/<title>")
     print("Reading the list from League of Comic Geeks...")
     _locg_ready(page, url)
     S.wait_for_reader(page, True, selector="li.issue")
@@ -660,6 +780,8 @@ def score_candidate(group, cand):
         elif end and end != 9999 and last > end + 1:   # series had ended before them
             s -= 0.3
             cand["fits"] = False
+        elif start > first:                # began the year after: possible, but one from the same year is likelier
+            s -= 0.01
         elif first > start:                # running then: prefer the most recent such volume
             s -= min(0.001 * (first - start), 0.05)
     return round(s, 3)
@@ -918,7 +1040,7 @@ def verify_match(page, plan, g, first_load=False):
         g["status"] = "matched"         # right name (or name + subtitle, same year) and every issue is there
 
 
-CHECK_VERSION = 9     # bump when issue matching changes, so saved counts get redone
+CHECK_VERSION = 10     # bump when issue matching changes, so saved counts get redone
 
 
 def find_on_batcave(page, plan, on_update=None, redo=False):
@@ -1097,7 +1219,8 @@ def batcave_key(title):
         n = m.group(1)
         return True, full_year(n[1:]) if n.startswith("'") else norm_num(n)
     annual_series = bool(re.search(r"annual", title, re.I))
-    m = (re.search(r"\bissue\s*#?\s*(-?[0-9][0-9.,/]*[a-zA-Z]?|[0-9]*[a-zA-Z]+[0-9]*)", title, re.I)
+    m = (re.search(r"\b(?:issue\s*#?|#)\s*(\d+\.(?:now|inh))\b", title, re.I)       # "Issue #24.NOW"
+         or re.search(r"\bissue\s*#?\s*(-?[0-9][0-9.,/]*[a-zA-Z]?|[0-9]*[a-zA-Z]+[0-9]*)", title, re.I)
          or re.search(r"#\s*(-?[0-9][0-9.,/]*[a-zA-Z]?)", title))
     if m:
         return annual_series, norm_num(m.group(1))

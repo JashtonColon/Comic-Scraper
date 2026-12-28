@@ -104,6 +104,7 @@ class MainActivity : Activity() {
 
     // reading list
     private lateinit var rlUrl: EditText
+    private lateinit var rlEventsBox: CheckBox
     private lateinit var rlPasteBox: CheckBox
     private lateinit var rlText: EditText
     private lateinit var loadBtn: Button
@@ -394,9 +395,14 @@ class MainActivity : Activity() {
 
     private fun buildReadingList(): View {
         val c = column()
-        c.addView(label("League of Comic Geeks list link"))
-        rlUrl = edit("https://leagueofcomicgeeks.com/profile/.../lists/...", pref("rl_url"))
+        c.addView(label("Reading list link (comicbookreadingorders.com or leagueofcomicgeeks.com)"))
+        rlUrl = edit("https://comicbookreadingorders.com/guides/...", pref("rl_url"))
         c.addView(rlUrl)
+        rlEventsBox = CheckBox(this).apply {
+            text = "Add linked events (reading orders that say \"Read Infinity here\")"
+            isChecked = prefs.getBoolean("rl_events", false)
+        }
+        c.addView(rlEventsBox)
         rlText = edit("Superman #1-176, #0, Annual #1-12", pref("rl_text"), lines = 6)
         rlPasteBox = CheckBox(this).apply {
             text = "Or paste a list instead"
@@ -561,7 +567,7 @@ class MainActivity : Activity() {
         c.addView(button("Check for updates now") { checkUpdates(true) })
 
         c.addView(label("Sites", 15f, true, Color.BLACK))
-        c.addView(label("A quick look at Batcave, MangaDex, WeebCentral and League of Comic Geeks, to tell whether a problem is the site or the app.", 12f))
+        c.addView(label("A quick look at Batcave, MangaDex, WeebCentral, League of Comic Geeks and Comic Book Reading Orders, to tell whether a problem is the site or the app.", 12f))
         c.addView(button("Check the sites") {
             toast("Checking the sites...")
             call("check_sites") { alert(it) }
@@ -669,6 +675,7 @@ class MainActivity : Activity() {
         o.put("final_root", rootEdit.text.toString().trim())
         o.put("files_per_folder", perFolderEdit.text.toString().trim())
         o.put("verbose", verboseBox.isChecked)
+        o.put("rl_events", rlEventsBox.isChecked)
         return o.toString()
     }
 
@@ -687,6 +694,7 @@ class MainActivity : Activity() {
             .putString("rl_url", rlUrl.text.toString().trim())
             .putString("rl_text", rlText.text.toString())
             .putBoolean("rl_paste", rlPasteBox.isChecked)
+            .putBoolean("rl_events", rlEventsBox.isChecked)
             .apply()
     }
 

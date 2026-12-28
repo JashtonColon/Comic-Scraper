@@ -38,7 +38,8 @@ DEFAULTS = {
     "filename_prefix": "",
     "chrome_path": "",       # "" = find Chrome/Edge automatically
     "chrome_profile": "",    # "" = app data folder
-    "rl_url": "",            # reading list: League of Comic Geeks link
+    "rl_url": "",            # reading list: Comic Book Reading Orders or League of Comic Geeks link
+    "rl_events": False,      # reading list: also add the events a reading order links to
     "rl_text": "",           # reading list: pasted text
     "rl_last": "",           # reading list: name of the last list loaded (reopened on start)
     "tab": "0",
@@ -142,6 +143,7 @@ class App(tk.Tk):
 
         self.settings = load_settings()
         self.verbose = tk.BooleanVar(value=bool(self.settings.pop("verbose", False)))
+        self.rl_events = tk.BooleanVar(value=bool(self.settings.pop("rl_events", False)))
         self.hide_chrome = tk.BooleanVar(value=bool(self.settings.pop("hide_chrome", True)))
         self.all_issues = tk.BooleanVar(value=bool(self.settings.pop("all_issues", False)))
         self.vars = {k: tk.StringVar(value=str(v)) for k, v in self.settings.items()}
@@ -299,22 +301,26 @@ class App(tk.Tk):
         pad = {"padx": 8, "pady": 4}
         f.columnconfigure(1, weight=1)
 
-        ttk.Label(f, text="League of Comic Geeks list").grid(row=0, column=0, sticky="w", **pad)
+        ttk.Label(f, text="Reading list link").grid(row=0, column=0, sticky="w", **pad)
         ttk.Entry(f, textvariable=self.vars["rl_url"]).grid(row=0, column=1, columnspan=3, sticky="ew", **pad)
+        ttk.Label(f, foreground="gray", text="From comicbookreadingorders.com or leagueofcomicgeeks.com").grid(
+            row=1, column=1, columnspan=3, sticky="w", padx=8)
+        ttk.Checkbutton(f, text="Add linked events (Comic Book Reading Orders pages that say 'Read Infinity here')",
+                        variable=self.rl_events).grid(row=2, column=1, columnspan=3, sticky="w", **pad)
 
         self.rl_text_shown = tk.BooleanVar(value=bool(self.vars["rl_text"].get().strip()))
         toggle = ttk.Checkbutton(f, text="Or paste a list instead (lines like: Superman #1-176, #0, Annual #1-12)",
                                  variable=self.rl_text_shown, command=self._toggle_rl_text)
-        toggle.grid(row=1, column=1, columnspan=3, sticky="w", **pad)
+        toggle.grid(row=3, column=1, columnspan=3, sticky="w", **pad)
         self.rl_text = tk.Text(f, height=5, wrap="word", font=("Consolas", 9))
         self.rl_text.insert("1.0", self.vars["rl_text"].get())
-        self.rl_text_row = 2
+        self.rl_text_row = 4
         self._toggle_rl_text()
 
-        self._save_folder_row(f, 3, pad)
+        self._save_folder_row(f, 5, pad)
 
         btns = ttk.Frame(f)
-        btns.grid(row=4, column=0, columnspan=4, sticky="w", padx=8, pady=(6, 4))
+        btns.grid(row=6, column=0, columnspan=4, sticky="w", padx=8, pady=(6, 4))
         self.rl_load_btn = ttk.Button(btns, text="1. Load list", command=self._rl_load)
         self.rl_load_btn.pack(side="left")
         self.rl_find_btn = ttk.Button(btns, text="2. Find on Batcave", command=self._rl_find, state="disabled")
@@ -323,11 +329,11 @@ class App(tk.Tk):
         self.rl_dl_btn.pack(side="left")
 
         self.rl_title = ttk.Label(f, text="No list loaded yet.", font=("Segoe UI", 10, "bold"))
-        self.rl_title.grid(row=5, column=0, columnspan=4, sticky="w", padx=8, pady=(6, 0))
+        self.rl_title.grid(row=7, column=0, columnspan=4, sticky="w", padx=8, pady=(6, 0))
 
         tablef = ttk.Frame(f)
-        tablef.grid(row=6, column=0, columnspan=4, sticky="nsew", padx=8, pady=4)
-        f.rowconfigure(6, weight=1)
+        tablef.grid(row=8, column=0, columnspan=4, sticky="nsew", padx=8, pady=4)
+        f.rowconfigure(8, weight=1)
         cols = ("get", "series", "issues", "found", "batcave", "status")
         self.tree = ttk.Treeview(tablef, columns=cols, show="headings", height=9, selectmode="browse")
         for c, label, w, anchor in (("get", "Get", 45, "center"), ("series", "Series", 260, "w"),
@@ -349,7 +355,7 @@ class App(tk.Tk):
 
         self.rl_summary = ttk.Label(f, foreground="gray",
                                     text="Click Get to include or skip a series. Double-click a row to change its Batcave match.")
-        self.rl_summary.grid(row=7, column=0, columnspan=4, sticky="w", padx=8)
+        self.rl_summary.grid(row=9, column=0, columnspan=4, sticky="w", padx=8)
 
     def _build_search(self, f):
         pad = {"padx": 8, "pady": 4}
@@ -575,6 +581,7 @@ class App(tk.Tk):
         data["tab"] = str(self.tabs.index("current"))
         data["verbose"] = self.verbose.get()
         data["hide_chrome"] = self.hide_chrome.get()
+        data["rl_events"] = self.rl_events.get()
         data["all_issues"] = self.all_issues.get()
         return data
 
@@ -777,14 +784,15 @@ class App(tk.Tk):
         url = self.vars["rl_url"].get().strip()
         text = self.rl_text.get("1.0", "end").strip() if self.rl_text_shown.get() else ""
         if not url and not text:
-            messagebox.showerror(APP_NAME, "Paste a League of Comic Geeks list link, or tick "
+            messagebox.showerror(APP_NAME, "Paste a Comic Book Reading Orders or League of Comic Geeks link, or tick "
                                            "'Or paste a list instead' and paste the list.")
             return
+        events = bool(self.rl_events.get())
 
         def job():
             with scraper.browser_session() as (page, context, ua):
                 if url:
-                    plan = readinglist.load_from_link(page, url)
+                    plan = readinglist.load_from_link(page, url, events=events)
                 else:
                     first = text.strip().splitlines()[0].strip()
                     name = first if "#" not in first and len(first) < 80 else "Reading List"
@@ -981,7 +989,7 @@ class App(tk.Tk):
             print(msg)
 
     def _check_sites(self):
-        """A quick look at Batcave, MangaDex, WeebCentral and League of Comic Geeks."""
+        """A quick look at each site the app uses."""
         self.check_btn.config(state="disabled", text="Checking...")
         print("Checking the sites...")
         def work():

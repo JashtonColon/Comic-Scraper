@@ -70,7 +70,12 @@ verify you're human. Side stories and other unnumbered chapters go in an `Other`
 The **Reading list** tab downloads a whole reading order into one folder, numbered in order
 (`0001 - The Man of Steel #1.cbz`, `0002 - ...`).
 
-1. Paste a League of Comic Geeks list link (e.g. `https://leagueofcomicgeeks.com/profile/magisterp/lists/20923/superman-post-crisis-1986-2002`),
+1. Paste a link:
+   - a **Comic Book Reading Orders** page (e.g. `https://comicbookreadingorders.com/guides/jonathan-hickmans-marvel-2009-2015/`):
+     any guide, event or character order without a Patreon tag. Some say "Read Infinity here" partway through; tick
+     **Add linked events** to put that event's issues in their place (the list is then named "... (with events)" and
+     gets its own folder, because everything after an event is numbered differently).
+   - or a **League of Comic Geeks** list (e.g. `https://leagueofcomicgeeks.com/profile/magisterp/lists/20923/superman-post-crisis-1986-2002`),
    or tick **Or paste a list instead** and paste lines like `Superman #1-176, #0, #1m, Annual #1-12`
    (those are put in release order using League of Comic Geeks dates).
 2. **Load list**, then **Find on Batcave**. Orange rows are probable matches worth checking, red rows
@@ -90,7 +95,7 @@ a site moves or changes, **editing that one file on GitHub fixes all three apps,
 - `batcave.pageImage`: text every page picture's address contains (now `batcave`, from `img.batcave.biz`).
 - `batcave.pageLinksIgnore`: a pattern for links in the reader's code that aren't pages (icons, logos).
 - `batcave.searchPages`: how many search pages to read (10 results each).
-- `mangadex.api`, `mangadex.site`, `weebcentral.site`, `leagueofcomicgeeks.site`: their addresses.
+- `mangadex.api`, `mangadex.site`, `weebcentral.site`, `leagueofcomicgeeks.site`, `comicbookreadingorders.site`: their addresses.
 - `notice`: a message both apps show (e.g. "Batcave is down today"). Leave it "" for none.
 - Change `updated` to today's date when you edit it.
 
@@ -99,7 +104,7 @@ It's data only: addresses must be `https://`, patterns must be valid, and anythi
 in Longbox's `assets/rules.js`) the same as this file; they're used when GitHub can't be reached.
 
 **Check the sites** (main window; Settings on Android) takes a quick look at Batcave, MangaDex,
-WeebCentral and League of Comic Geeks, to tell whether a problem is the site or the app.
+WeebCentral, League of Comic Geeks and Comic Book Reading Orders, to tell whether a problem is the site or the app.
 
 ## Comic details
 
@@ -125,7 +130,7 @@ off on public Wi-Fi. It stays on next time you open the app until you untick it.
 app/            the program
   gui.py          the app window
   scraper.py      the engine that opens the reader and downloads pages
-  readinglist.py  reading lists: League of Comic Geeks lists, Batcave matching, ordered downloads
+  readinglist.py  reading lists: Comic Book Reading Orders and League of Comic Geeks, Batcave matching, ordered downloads
   mangadex.py     manga from MangaDex (uses its API, no browser)
   weebcentral.py  manga from WeebCentral (plain web pages; Chrome only if the site asks)
   search.py       the Search tab: looks up a name on every site

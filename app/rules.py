@@ -15,7 +15,7 @@ FORMAT = 1
 
 DEFAULTS = {
     "format": 1,
-    "updated": "2026-12-26",
+    "updated": "2026-12-27",
     "notice": "",
     "batcave": {
         "site": "https://batcave.biz",
@@ -27,6 +27,7 @@ DEFAULTS = {
     "mangadex": {"api": "https://api.mangadex.org", "site": "https://mangadex.org"},
     "weebcentral": {"site": "https://weebcentral.com"},
     "leagueofcomicgeeks": {"site": "https://leagueofcomicgeeks.com"},
+    "comicbookreadingorders": {"site": "https://comicbookreadingorders.com"},
 }
 
 _current = json.loads(json.dumps(DEFAULTS))
@@ -77,7 +78,8 @@ def clean(raw):
         out["batcave"]["pageLinksIgnore"] = b["pageLinksIgnore"]
     if isinstance(b.get("searchPages"), int) and 1 <= b["searchPages"] <= 30:
         out["batcave"]["searchPages"] = b["searchPages"]
-    for name, keys in (("mangadex", ("api", "site")), ("weebcentral", ("site",)), ("leagueofcomicgeeks", ("site",))):
+    for name, keys in (("mangadex", ("api", "site")), ("weebcentral", ("site",)), ("leagueofcomicgeeks", ("site",)),
+                       ("comicbookreadingorders", ("site",))):
         part = raw.get(name) if isinstance(raw.get(name), dict) else {}
         for k in keys:
             if _site(part.get(k)):
@@ -191,6 +193,7 @@ def check_sites(timeout=12):
     timed("MangaDex", md)
     timed("WeebCentral", lambda: page(r["weebcentral"]["site"] + "/"))
     timed("League of Comic Geeks", lambda: page(r["leagueofcomicgeeks"]["site"] + "/"))
+    timed("Comic Book Reading Orders", lambda: page(r["comicbookreadingorders"]["site"] + "/"))
     out.append(("Site rules", True, f"from {_source}" + (f". Notice: {r['notice']}" if r.get("notice") else "")))
     return out
 

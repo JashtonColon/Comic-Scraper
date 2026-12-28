@@ -97,7 +97,7 @@ class Context:
     @property
     def COOKIE_SITES(self):          # from the site rules, so a new Batcave address works too
         r = rules.current()
-        return tuple(["https://" + h for h in r["batcave"]["hosts"]] + [r["leagueofcomicgeeks"]["site"], r["weebcentral"]["site"], r["mangadex"]["site"]])
+        return tuple(["https://" + h for h in r["batcave"]["hosts"]] + [r["leagueofcomicgeeks"]["site"], r["comicbookreadingorders"]["site"], r["weebcentral"]["site"], r["mangadex"]["site"]])
 
     def __init__(self, page):
         self.page = page
@@ -454,14 +454,14 @@ def rl_load(settings_json, url, text):
     s = json.loads(settings_json)
     url, text = (url or "").strip(), (text or "").strip()
     if not url and not text:
-        return "Paste a League of Comic Geeks list link, or paste a list."
+        return "Paste a Comic Book Reading Orders or League of Comic Geeks link, or paste a list."
     _apply(s)
 
     def job():
         global PLAN
         with S.browser_session() as (page, context, ua):
             if url:
-                plan = RL.load_from_link(page, url)
+                plan = RL.load_from_link(page, url, events=bool(s.get("rl_events")))
             else:
                 first = text.splitlines()[0].strip()
                 name = first if "#" not in first and len(first) < 80 else "Reading List"

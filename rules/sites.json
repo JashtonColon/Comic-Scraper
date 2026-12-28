@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "updated": "2026-12-26",
+  "updated": "2026-12-27",
   "notice": "",
   "batcave": {
     "site": "https://batcave.biz",
@@ -20,5 +20,8 @@
   },
   "leagueofcomicgeeks": {
     "site": "https://leagueofcomicgeeks.com"
+  },
+  "comicbookreadingorders": {
+    "site": "https://comicbookreadingorders.com"
   }
 }
