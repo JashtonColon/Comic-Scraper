@@ -679,10 +679,70 @@ def series_info(meta, title, url, manga=False):
     return {k: v for k, v in out.items() if v}
 
 
+# Pages some uploads add that aren't part of the comic. Each is a 12x16 grid of grey levels of a
+# shrunk copy of the page; a page whose grid has the same shape (after evening out brightness and
+# contrast) is left out. Only the first page and the last two are checked, and never in a comic
+# of fewer than 5 pages. Longbox (Grab.java and desktop/lib/grab.js) has the same list and rules.
+AD_PAGES = {
+    "Newcomic.org": [168,168,168,168,168,168,168,168,168,168,168,168,182,158,170,157,158,158,167,166,160,168,158,178,220,219,185,188,190,191,186,204,196,191,217,219,242,242,233,229,229,229,229,229,230,219,241,242,254,254,254,254,254,254,254,254,254,254,254,254,142,148,165,163,153,160,169,150,157,158,135,145,46,84,67,101,115,86,117,71,95,74,75,74,83,89,55,81,80,102,102,65,76,65,53,57,39,57,54,115,99,68,88,84,125,101,73,80,209,205,197,203,211,221,214,214,214,213,213,223,161,111,157,186,189,146,177,159,171,186,187,171,96,96,111,134,132,91,112,86,96,86,78,110,79,92,120,109,81,91,73,91,100,71,81,148,55,61,78,61,79,63,67,61,99,63,76,79,59,66,65,88,63,66,62,62,87,111,87,101,54,79,92,140,79,82,39,60,82,97,177,127],
+}
+AD_LIMIT = 0.35          # copies of the page score under 0.15, real comic pages over 0.7
+
+
+def _grey_grid(data):
+    from PIL import Image
+    g = Image.open(io.BytesIO(data)).convert("L")
+    g.draft("L", (480, 640))                     # JPEGs decode small: quick
+    g.thumbnail((240, 320))
+    w, h = g.size
+    px = g.load()
+    out = []
+    for gy in range(16):
+        for gx in range(12):
+            x0, x1, y0, y1 = gx * w // 12, (gx + 1) * w // 12, gy * h // 16, (gy + 1) * h // 16
+            v = [px[x, y] for y in range(y0, max(y1, y0 + 1)) for x in range(x0, max(x1, x0 + 1))]
+            out.append(sum(v) / len(v))
+    return out
+
+
+def _evened(v):
+    m = sum(v) / len(v)
+    sd = (sum((x - m) ** 2 for x in v) / len(v)) ** 0.5 or 1
+    return [(x - m) / sd for x in v]
+
+
+def ad_page(data):
+    """The name of the ad this page is (see AD_PAGES), or None."""
+    try:
+        mine = _evened(_grey_grid(data))
+    except Exception:
+        return None
+    for name, grid in AD_PAGES.items():
+        ref = _evened(grid)
+        if sum(abs(a - b) for a, b in zip(mine, ref)) / len(ref) < AD_LIMIT:
+            return name
+    return None
+
+
+def drop_ad_pages(pages):
+    """pages: [(ext, bytes), ...] in order. The same list without ad pages at the start or end."""
+    if len(pages) < 5:
+        return pages
+    n = len(pages)
+    drop = set()
+    for i in (0, n - 2, n - 1):
+        name = ad_page(pages[i][1])
+        if name:
+            drop.add(i)
+            detail(f"   left out page {i + 1} (the {name} ad)")
+    return [p for i, p in enumerate(pages) if i not in drop]
+
+
 def save_cbz(results, save_path):
     valid_pages = [p for p in results if p[1] is not None]
     if not valid_pages:
         return False, "No valid images downloaded"
+    valid_pages = drop_ad_pages(valid_pages)
     os.makedirs(os.path.dirname(save_path) or ".", exist_ok=True)
     tmp_path = save_path + ".part"          # so a cancelled download never looks finished
     width = max(3, len(str(len(valid_pages))))     # 4 digits for joined TPBs over 999 pages
@@ -694,7 +754,7 @@ def save_cbz(results, save_path):
         if fields.get("Series") or fields.get("Title"):
             archive.writestr("ComicInfo.xml", comic_info_xml(fields, len(valid_pages)))
     os.replace(tmp_path, save_path)
-    missing = len(results) - len(valid_pages)
+    missing = len([p for p in results if p[1] is None])
     note = f", {missing} missing" if missing else ""
     return True, f"Pages: {len(valid_pages)}{note}"
 

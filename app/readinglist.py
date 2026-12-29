@@ -1123,6 +1123,11 @@ def search_queries(group):
     qs = [f"{name} {year}" if year else name, name, clean]
     no_the = re.sub(r"^the\s+", "", clean, flags=re.I)
     qs.append(no_the)
+    if re.search(r"&|\band\b", name, re.I):
+        # Batcave's search only matches the spelling it uses: "Captain Marvel and the Carol Corps"
+        # finds nothing, "Captain Marvel & the Carol Corps" finds it. Try "&", "and" and neither.
+        qs += [re.sub(r"\band\b", "&", name, flags=re.I), name.replace("&", "and"),
+               re.sub(r"\s+", " ", re.sub(r"\band\b", " ", clean, flags=re.I)).strip()]
     if group.get("annual"):
         qs.append(base_name(name))                       # "L.E.G.I.O.N. Annual" -> "L.E.G.I.O.N."
         qs.append(re.sub(r"^the\s+", "", base_name(clean), flags=re.I))
@@ -1370,9 +1375,23 @@ def verify_match(page, plan, g, first_load=False):
                 break
         if g["extra"]:
             still = [it["title"] for it in items if not lookup_with_extras(it, g, main, extras)]
+            first_have = have
             have = need - len(still)
             g["found"] = [have, need]
             g["missing"] = still[:50]
+            if first_have == 0:         # nothing on the main series: point straight at the older one
+                first, rest = g["extra"][0], g["extra"][1:]
+                c = next((x for x in g.get("candidates") or [] if x["url"] == first["url"]), first)
+                best = {k: c.get(k) for k in ("title", "name", "year", "url")}
+                g["match"], g["extra"] = best, rest
+                main = issue_map(batcave_series_issues(page, first["url"]))
+                extras = [issue_map(batcave_series_issues(page, r["url"])) for r in rest]
+                still = [it["title"] for it in items if not lookup_with_extras(it, g, main, extras)]
+                have = need - len(still)
+                g["found"] = [have, need]
+                g["missing"] = still[:50]
+                if g.get("status") != "confirmed":
+                    g["status"] = "check"
     if have == 0:
         g["extra"] = []
         if g.get("status") != "confirmed":
