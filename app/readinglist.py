@@ -1392,6 +1392,14 @@ def verify_match(page, plan, g, first_load=False):
                 g["missing"] = still[:50]
                 if g.get("status") != "confirmed":
                     g["status"] = "check"
+    g["trade"] = None
+    if have == 0 and best and not g.get("annual"):       # no issues, but maybe the whole series as a trade
+        trades = trades_only(issue_map(batcave_series_issues(page, best["url"])))
+        if trades:
+            g["trade"], g["extra"], g["missing"] = trades, [], []
+            have = need
+            g["found"] = [need, need]
+            detail(f"      only as a trade on Batcave: {', '.join(t['title'] for t in trades)}")
     if have == 0:
         g["extra"] = []
         if g.get("status") != "confirmed":
@@ -1409,7 +1417,7 @@ def verify_match(page, plan, g, first_load=False):
         g["status"] = "matched"         # right name (or name + subtitle, same year) and every issue is there
 
 
-CHECK_VERSION = 11     # bump when issue matching changes, so saved counts get redone
+CHECK_VERSION = 12     # bump when issue matching changes, so saved counts get redone
 
 
 def find_on_batcave(page, plan, on_update=None, redo=False):
@@ -1605,6 +1613,24 @@ def part_of(title):
     return int(m.group(1)) if m else None
 
 
+TRADE_RE = re.compile(r"\b(tpb|trade paperback|hc|hardcover|omnibus|collection|complete|vol(ume)?\.?\s*\d+|book\s*\d+)\b", re.I)
+
+
+def trades_only(bc):
+    """A Batcave series that has no single issues, only trades (X-Men '92 (2015) is one TPB in 6
+    parts): [{title, hrefs, parts}] with each trade's parts in order, or None. Same as Longbox."""
+    by = {}
+    if not bc["entries"]:
+        return None
+    for e in bc["entries"]:
+        base = PART_RE.sub("", e["title"]).strip()
+        if e["explicit"] or not TRADE_RE.search(base):
+            return None
+        by.setdefault(base, []).append(e)
+    return [{"title": t, "hrefs": [e["href"] for e in sorted(es, key=lambda e: e["part"] or 0)], "parts": len(es)}
+            for t, es in by.items()]
+
+
 def issue_map(issues):
     """Batcave issue links -> entries with their annual flag and number. Entries with no number
     in their name ('Free Comic Book Day 2018 Overwatch', one-shots called 'Full') are 'named'."""
@@ -1725,6 +1751,7 @@ def download(page, context, user_agent, plan, root):
     S.SERIES_INFO = {}                 # each comic gets its own series below
     saved = skipped = 0
     missing, failed = [], []
+    traded = set()                     # series downloaded as their trade
 
     def done(title, ok, info):
         nonlocal saved
@@ -1744,6 +1771,24 @@ def download(page, context, user_agent, plan, root):
                 print("Stopped by user")
                 break
             g = groups[it["series"]]
+            if g.get("trade") and g.get("match"):       # the series only as a trade: that, once
+                if g["name"] in traded:
+                    continue
+                traded.add(g["name"])
+                for t in g["trade"]:
+                    tname = f"{str(it['pos']).zfill(width)} - {safe_filename(t['title'])}{S.ARCHIVE_EXT}"
+                    tpath = S.batch_path(folder, tname, it["pos"], len(plan["items"]), width)
+                    if os.path.exists(tpath):
+                        skipped += 1
+                        continue
+                    S.new_issue_log()
+                    print(f"[{n}/{len(wanted)}] {t['title']} (Batcave only has {g['name']} as a trade)...")
+                    S.note_comic(tpath, Series=re.sub(r"\s*\(\d{4}\)\s*$", "", gtitle(g)), Title=t["title"], Format="TPB",
+                                 Year=g["match"].get("year"), Web=g["match"].get("url"),
+                                 Notes=f"Saved by Comic Scraper: {plan['name']}, #{it['pos']} in reading order")
+                    pipeline.add(t["title"], t["hrefs"] if len(t["hrefs"]) > 1 else t["hrefs"][0], tpath, page, first)
+                    first = False
+                continue
             fname = f"{str(it['pos']).zfill(width)} - {safe_filename(it['title'])}{S.ARCHIVE_EXT}"
             path = S.batch_path(folder, fname, it["pos"], len(plan["items"]), width)
             if os.path.exists(path):
