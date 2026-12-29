@@ -1112,7 +1112,27 @@ def score_candidate(group, cand):
             s -= 0.01
         elif first > start:                # running then: prefer the most recent such volume
             s -= min(0.001 * (first - start), 0.05)
+        # "Vol. 4" is a later volume: not a series that started decades before its issues
+        if vol_of(gtitle(group)) >= 2 and first - start > 6:
+            s -= 0.15
     return round(s, 3)
+
+
+def vol_of(name):
+    """'Avengers Vol. 4' -> 4 (League of Comic Geeks numbers volumes; Batcave goes by start year), else 0."""
+    m = re.search(r"\bvol(?:ume)?\.?\s*(\d+)\b", name, re.I)
+    return int(m.group(1)) if m else 0
+
+
+def no_vol(name):
+    return re.sub(r"\s+", " ", re.sub(r"\s*\bvol(?:ume)?\.?\s*\d+\b", "", name, flags=re.I)).strip()
+
+
+def must_search(group):
+    """How many of search_queries() to run even once a match looks sure (the volume searches)."""
+    if vol_of(gtitle(group)) < 2:
+        return 0
+    return 5 if (group.get("first_year") or group.get("year")) else 1
 
 
 def search_queries(group):
@@ -1121,6 +1141,11 @@ def search_queries(group):
     clean = re.sub(r"\s+", " ", re.sub(r"[^\w\s'-]", " ", name.replace("&", " and ").replace(".", ""))).strip()
     year = group.get("first_year") or group.get("year")
     qs = [f"{name} {year}" if year else name, name, clean]
+    if vol_of(name) >= 2:
+        # Batcave's search knows nothing of "Vol. 4" and finds series by start year: try the bare name with
+        # the list's year and the three before it ("Avengers 2010" finds Avengers (2010); Vol. 4's issues are from 2012)
+        b = no_vol(name)
+        qs = ([f"{b} {int(year) - k}" for k in range(4)] if year else []) + [b] + qs
     no_the = re.sub(r"^the\s+", "", clean, flags=re.I)
     qs.append(no_the)
     if re.search(r"&|\band\b", name, re.I):
@@ -1197,14 +1222,15 @@ def confident(cands):
 def find_match(page, group, first_load=False):
     """Search Batcave for one series. Sets group['candidates'], group['match'] and group['status']."""
     seen, cands = set(), []
-    for q in search_queries(group):
+    must = must_search(group)
+    for n, q in enumerate(search_queries(group), 1):
         for c in batcave_search(page, q, first_load):
             if c["url"] not in seen:
                 seen.add(c["url"])
                 c["score"] = score_candidate(group, c)
                 cands.append(c)
         first_load = False
-        if confident(cands):
+        if n >= must and confident(cands):
             break
     cands.sort(key=lambda c: -c["score"])
     group["candidates"] = cands[:12]
@@ -1417,7 +1443,7 @@ def verify_match(page, plan, g, first_load=False):
         g["status"] = "matched"         # right name (or name + subtitle, same year) and every issue is there
 
 
-CHECK_VERSION = 12     # bump when issue matching changes, so saved counts get redone
+CHECK_VERSION = 13     # bump when issue matching changes, so saved counts get redone
 
 
 def find_on_batcave(page, plan, on_update=None, redo=False):
@@ -1459,7 +1485,8 @@ def find_on_batcave(page, plan, on_update=None, redo=False):
         if g.get("status") == "upcoming":
             g["status"] = ""            # some of it has come out since
         try:
-            if redo or g.get("status") not in ("matched", "confirmed"):
+            if redo or g.get("status") not in ("matched", "confirmed") or \
+                    (g.get("status") == "matched" and g.get("found") and g["found"][0] < g["found"][1]):
                 find_match(page, g, first)
                 first = False
             if g.get("match") or g.get("candidates"):
