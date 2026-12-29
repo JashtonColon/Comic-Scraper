@@ -1113,7 +1113,7 @@ def score_candidate(group, cand):
         elif first > start:                # running then: prefer the most recent such volume
             s -= min(0.001 * (first - start), 0.05)
         # "Vol. 4" is a later volume: not a series that started decades before its issues
-        if vol_of(gtitle(group)) >= 2 and first - start > 6:
+        if vol_of_group(group) >= 2 and first - start > 6:
             s -= 0.15
     return round(s, 3)
 
@@ -1124,13 +1124,19 @@ def vol_of(name):
     return int(m.group(1)) if m else 0
 
 
+def vol_of_group(group):
+    """The volume from the series' search name or, as a list keeps it, its shown name
+    (title "Avengers", name "Avengers Vol. 4")."""
+    return max(vol_of(gtitle(group)), vol_of(group.get("name") or ""))
+
+
 def no_vol(name):
     return re.sub(r"\s+", " ", re.sub(r"\s*\bvol(?:ume)?\.?\s*\d+\b", "", name, flags=re.I)).strip()
 
 
 def must_search(group):
     """How many of search_queries() to run even once a match looks sure (the volume searches)."""
-    if vol_of(gtitle(group)) < 2:
+    if vol_of_group(group) < 2:
         return 0
     return 5 if (group.get("first_year") or group.get("year")) else 1
 
@@ -1141,7 +1147,7 @@ def search_queries(group):
     clean = re.sub(r"\s+", " ", re.sub(r"[^\w\s'-]", " ", name.replace("&", " and ").replace(".", ""))).strip()
     year = group.get("first_year") or group.get("year")
     qs = [f"{name} {year}" if year else name, name, clean]
-    if vol_of(name) >= 2:
+    if vol_of_group(group) >= 2:
         # Batcave's search knows nothing of "Vol. 4" and finds series by start year: try the bare name with
         # the list's year and the three before it ("Avengers 2010" finds Avengers (2010); Vol. 4's issues are from 2012)
         b = no_vol(name)
