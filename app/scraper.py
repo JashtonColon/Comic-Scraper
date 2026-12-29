@@ -447,6 +447,14 @@ def wait_for_reader(page, first_load, selector=READER_SELECTOR, js_condition=Non
 SOURCE_URLS_JS = r"""
 (r) => {
   // r: from the site rules (rules.py): the text in a page picture's address, and the links to ignore
+  // Batcave: the page's code lists placeholder pictures, and the reader's own scripts swap in the real
+  // ones (window.__DATA__.images). Use that list once it's been swapped; never the one in the code.
+  const D = window.__DATA__, inline = [...document.scripts].map(s => s.textContent).find(t => t.includes('__DATA__')) || '';
+  if (D && Array.isArray(D.images)) {
+    const base = u => String(u).split('?')[0].split('/').pop();
+    const live = D.images.map(String).filter(u => /^https?:/.test(u));
+    return live.length && !live.some(u => inline.includes(base(u))) ? live : [];   // []: flip the pages instead
+  }
   const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const html = document.documentElement.innerHTML.replace(/\\\//g, '/').replace(/&amp;/g, '&');
   const re = new RegExp(`https?:\\/\\/[^"'\\s<>()]*${esc(r.image)}[^"'\\s<>()]*?\\.(?:jpe?g|png|webp|avif|gif)(?:\\?[^"'\\s<>()]*)?`, 'gi');
@@ -683,9 +691,11 @@ def series_info(meta, title, url, manga=False):
 # shrunk copy of the page; a page whose grid has the same shape (after evening out brightness and
 # contrast) is left out. Only the first page and the last two are checked, and never in a comic
 # of fewer than 5 pages. Longbox (Grab.java and desktop/lib/grab.js) has the same list and rules.
-AD_PAGES = {
-    "Newcomic.org": [168,168,168,168,168,168,168,168,168,168,168,168,182,158,170,157,158,158,167,166,160,168,158,178,220,219,185,188,190,191,186,204,196,191,217,219,242,242,233,229,229,229,229,229,230,219,241,242,254,254,254,254,254,254,254,254,254,254,254,254,142,148,165,163,153,160,169,150,157,158,135,145,46,84,67,101,115,86,117,71,95,74,75,74,83,89,55,81,80,102,102,65,76,65,53,57,39,57,54,115,99,68,88,84,125,101,73,80,209,205,197,203,211,221,214,214,214,213,213,223,161,111,157,186,189,146,177,159,171,186,187,171,96,96,111,134,132,91,112,86,96,86,78,110,79,92,120,109,81,91,73,91,100,71,81,148,55,61,78,61,79,63,67,61,99,63,76,79,59,66,65,88,63,66,62,62,87,111,87,101,54,79,92,140,79,82,39,60,82,97,177,127],
-}
+AD_PAGES = [            # (name, grid); one page can come in a few versions
+    ("Newcomic.org", [168,168,168,168,168,168,168,168,168,168,168,168,182,158,170,157,158,158,167,166,160,168,158,178,220,219,185,188,190,191,186,204,196,191,217,219,242,242,233,229,229,229,229,229,230,219,241,242,254,254,254,254,254,254,254,254,254,254,254,254,142,148,165,163,153,160,169,150,157,158,135,145,46,84,67,101,115,86,117,71,95,74,75,74,83,89,55,81,80,102,102,65,76,65,53,57,39,57,54,115,99,68,88,84,125,101,73,80,209,205,197,203,211,221,214,214,214,213,213,223,161,111,157,186,189,146,177,159,171,186,187,171,96,96,111,134,132,91,112,86,96,86,78,110,79,92,120,109,81,91,73,91,100,71,81,148,55,61,78,61,79,63,67,61,99,63,76,79,59,66,65,88,63,66,62,62,87,111,87,101,54,79,92,140,79,82,39,60,82,97,177,127]),
+    ("Newcomic.org", [147,147,147,147,147,147,147,147,147,147,147,147,171,171,171,171,171,171,170,171,171,171,171,171,193,174,177,173,174,173,180,179,176,181,174,189,232,231,202,194,195,196,195,207,202,188,228,232,252,252,252,252,252,252,252,252,252,252,252,252,165,167,184,181,174,179,185,169,178,178,158,167,47,80,68,98,113,86,116,72,95,73,73,73,72,86,59,86,77,88,93,71,76,70,54,58,136,141,137,186,178,153,168,157,192,176,159,163,175,142,159,171,192,178,187,177,190,192,191,182,104,91,109,144,141,91,118,91,100,100,92,128,77,90,121,111,81,91,79,85,97,71,78,137,53,64,76,60,77,58,65,63,94,76,72,81,53,71,86,127,75,80,53,56,90,108,123,116,91,83,82,118,68,65,41,61,72,96,165,115,82,113,128,138,100,117,106,105,137,124,127,71]),   # with "www.comicsall.net" along the bottom
+    ("Newcomic.org", [147,147,147,147,147,147,147,147,147,147,147,147,172,171,173,172,172,172,170,173,171,173,171,173,198,178,176,175,176,176,182,182,179,183,178,192,235,235,209,198,200,201,200,212,206,194,231,235,253,253,253,253,253,253,253,253,253,253,253,253,128,140,154,150,145,150,163,143,151,146,131,134,57,79,60,99,117,91,110,62,90,70,61,74,61,77,58,94,74,75,92,78,87,81,58,60,169,171,164,193,201,188,189,186,206,197,191,197,157,111,144,177,182,144,168,152,162,175,172,168,91,99,119,129,125,82,106,85,92,77,66,113,70,75,97,85,75,89,68,75,112,69,83,115,51,66,64,74,65,59,66,66,83,99,78,100,57,76,91,133,78,83,43,58,85,98,168,121,100,97,102,127,76,84,63,73,97,117,139,95,37,59,87,91,78,81,82,82,94,64,64,27]),   # ... and "Read more FREE comics on ReadComicOnline"
+]
 AD_LIMIT = 0.35          # copies of the page score under 0.15, real comic pages over 0.7
 
 
@@ -717,11 +727,52 @@ def ad_page(data):
         mine = _evened(_grey_grid(data))
     except Exception:
         return None
-    for name, grid in AD_PAGES.items():
+    for name, grid in AD_PAGES:
         ref = _evened(grid)
         if sum(abs(a - b) for a, b in zip(mine, ref)) / len(ref) < AD_LIMIT:
             return name
     return None
+
+
+DECOY_WHY = "Batcave sent placeholder pages (grey stripes) instead of this comic"
+DECOY_PAUSE = 180               # seconds to rest when that happens
+decoy_until = 0                 # time.time() before which no new comic is started
+
+
+def is_decoy(data):
+    """Batcave's placeholder pages: grey horizontal stripes sent instead of the artwork (after a lot of
+    downloads in a row). Rows barely change across, but differ from each other. Same as Longbox's
+    Grab.java: on 678 real comics placeholders score 2.4-4.5 across a row, real pages over 9."""
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(data)).convert("L")
+        im = im.resize((240, max(16, round(240 * im.height / im.width))), Image.BILINEAR)
+    except Exception:
+        return False
+    w, h = im.size
+    px = list(im.tobytes())
+    within, means = 0.0, []
+    for y in range(h):
+        row = px[y * w:(y + 1) * w]
+        m = sum(row) / w
+        means.append(m)
+        within += (sum((v - m) ** 2 for v in row) / w) ** 0.5
+    big = sum(means) / h
+    return within / h < 9 and (sum((v - big) ** 2 for v in means) / h) ** 0.5 > 10
+
+
+def decoy_pages(pages):
+    """How many of up to 6 sampled pages (not the cover) are placeholders, and how many were checked."""
+    n = len(pages)
+    pick = sorted({min(n - 1, max(1, k * (n - 1) // 6)) for k in range(1, 7)}) if n > 1 else []
+    return sum(1 for i in pick if is_decoy(pages[i][1])), len(pick)
+
+
+def wait_for_batcave():
+    """After placeholder pages, rest before starting the next comic."""
+    while time.time() < decoy_until:
+        detail(f"   Batcave is sending placeholder pages: waiting {int(decoy_until - time.time())} s")
+        time.sleep(min(15, max(1, decoy_until - time.time())))
 
 
 def drop_ad_pages(pages):
@@ -742,6 +793,11 @@ def save_cbz(results, save_path):
     valid_pages = [p for p in results if p[1] is not None]
     if not valid_pages:
         return False, "No valid images downloaded"
+    bad, looked = decoy_pages(valid_pages)
+    if bad >= 2 or (looked == 1 and bad == 1):
+        global decoy_until
+        decoy_until = time.time() + DECOY_PAUSE
+        return False, f"{DECOY_WHY} ({bad} of {looked} pages checked). It does this after a lot of downloads in a row."
     valid_pages = drop_ad_pages(valid_pages)
     os.makedirs(os.path.dirname(save_path) or ".", exist_ok=True)
     tmp_path = save_path + ".part"          # so a cancelled download never looks finished
@@ -803,9 +859,10 @@ def combine_cbz(part_paths, save_path):
     return n
 
 
-def download_issue(reader_url, save_path, page, context, user_agent, first_load=False):
+def download_issue(reader_url, save_path, page, context, user_agent, first_load=False, again=True):
     """Download one issue from its reader link into a .cbz at save_path.
     Returns (ok, info) where info is e.g. "Pages: 25" or an error message."""
+    wait_for_batcave()
     try:
         urls, refs = collect_parts(page, reader_url, first_load)
     except PWTimeout:
@@ -815,7 +872,11 @@ def download_issue(reader_url, save_path, page, context, user_agent, first_load=
     detail(f"Downloading {len(urls)} pages...")
     results = fetch_pages(urls, refs, make_session(context, user_agent))
     detail(f"Fast download: {sum(1 for r in results if r[1] is not None)}/{len(urls)} OK")
-    return save_cbz(retry_in_browser(results, urls, refs, context), save_path)
+    ok, info = save_cbz(retry_in_browser(results, urls, refs, context), save_path)
+    if not ok and again and info.startswith(DECOY_WHY):     # rest, then load the reader again once
+        detail(f"   {info} Waiting, then trying it again.")
+        return download_issue(reader_url, save_path, page, context, user_agent, first_load, again=False)
+    return ok, info
 
 
 class Pipeline:
@@ -831,6 +892,7 @@ class Pipeline:
     def add(self, label, reader_url, save_path, page, first_load=False):
         """Collect the image links now (needs Chrome), download them in the background.
         Returns False if the issue failed before downloading started."""
+        wait_for_batcave()
         try:
             urls, refs = collect_parts(page, reader_url, first_load)
         except PWTimeout:
@@ -860,6 +922,11 @@ class Pipeline:
                 results = fut.result()
                 results = retry_in_browser(results, urls, reader_url, self.context)
                 ok, info = save_cbz(results, save_path)
+                if not ok and info.startswith(DECOY_WHY):       # rest, then fetch the same pages once more
+                    detail(f"   {label}: {info} Waiting, then trying it again.")
+                    wait_for_batcave()
+                    results = fetch_pages(urls, reader_url, make_session(self.context, self.user_agent))
+                    ok, info = save_cbz(retry_in_browser(results, urls, reader_url, self.context), save_path)
             except Exception as e:
                 ok, info = False, f"Download error: {e}"
             if ok:
