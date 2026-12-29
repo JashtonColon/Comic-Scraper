@@ -1327,31 +1327,44 @@ def verify_match(page, plan, g, first_load=False):
     g["upcoming"] = g["count"] - need
     g["found"] = [have, need]
     g["missing"] = missing[:50]
-    if have == 0:
-        if g.get("status") != "confirmed":
-            g["status"] = "not found"
-        problem(f"   {g['name']}: none of its {need} issues are on "
-                + (f"{best['title']}" if best else "Batcave"))
-        return
     if best["url"] != (g.get("match") or {}).get("url"):
         g["match"] = best
         if g.get("status") != "confirmed":
             g["status"] = "check"
-    # higher numbers Batcave filed under another series with the same title (see lookup_with_extras)
+    # Legacy numbers: Batcave files Fantastic Four (1998) #500-588 under the 1961 series and
+    # Amazing Spider-Man (1998) #500-700 under 1963 (see lookup_with_extras). Look in other series
+    # with the same name for numbers higher than the main page goes, even when the main page has
+    # none of the list's issues.
     g["extra"] = []
     if missing:
         items = series_items(plan, g, released_only=True)
         main = issue_map(batcave_series_issues(page, best["url"]))
+        top = _max_number(main)
+        higher = top is not None and any(
+            not lookup(it, g, main) and re.fullmatch(r"\d+(\.\d+)?", it["num"]) and float(it["num"]) > top
+            for it in items)
+        same = [c for c in g.get("candidates") or []
+                if c["url"] != best["url"] and c.get("title_score", 0) >= 0.96]
+        if higher and not same:             # the older series wasn't in the first page of results
+            detail(f"      looking for other {gtitle(g)} series (legacy numbers)")
+            try:
+                for c in batcave_search(page, gtitle(g), max_pages=3):
+                    c["score"] = score_candidate(g, c)
+                    if c["url"] != best["url"] and c.get("title_score", 0) >= 0.96 \
+                            and all(c["url"] != o["url"] for o in same):
+                        same.append(c)
+            except Exception as e:
+                detail(f"      (search failed: {e})")
         extras = []
-        for c in g.get("candidates") or []:
-            if c["url"] == best["url"] or c.get("title_score", 0) < 0.96:
-                continue
+        for c in same if higher else []:
             extra = issue_map(batcave_series_issues(page, c["url"]))
             gained = [it for it in items if not lookup_with_extras(it, g, main, extras)
                       and lookup_with_extras(it, g, main, extras + [extra])]
             if gained:
                 extras.append(extra)
                 g["extra"].append({"title": c["title"], "url": c["url"]})
+                if all(c["url"] != o["url"] for o in g.get("candidates") or []):
+                    g.setdefault("candidates", []).append(c)
                 detail(f"      +{len(gained)} higher-numbered issues from {c['title']}")
             if len(g["extra"]) >= 3:
                 break
@@ -1360,6 +1373,15 @@ def verify_match(page, plan, g, first_load=False):
             have = need - len(still)
             g["found"] = [have, need]
             g["missing"] = still[:50]
+    if have == 0:
+        g["extra"] = []
+        if g.get("status") != "confirmed":
+            g["status"] = "not found"
+        problem(f"   {g['name']}: none of its {need} issues are on "
+                + (f"{best['title']}" if best else "Batcave"))
+        return
+    if g.get("status") == "not found":
+        g["status"] = "check"
     cand = next((c for c in g.get("candidates") or [] if c["url"] == best["url"]), {})
     first = g.get("first_year")
     close_year = bool(first and cand.get("year") and abs(cand["year"] - first) <= 1)
@@ -1368,7 +1390,7 @@ def verify_match(page, plan, g, first_load=False):
         g["status"] = "matched"         # right name (or name + subtitle, same year) and every issue is there
 
 
-CHECK_VERSION = 10     # bump when issue matching changes, so saved counts get redone
+CHECK_VERSION = 11     # bump when issue matching changes, so saved counts get redone
 
 
 def find_on_batcave(page, plan, on_update=None, redo=False):
