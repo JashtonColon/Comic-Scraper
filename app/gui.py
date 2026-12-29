@@ -309,9 +309,12 @@ class App(tk.Tk):
                         variable=self.rl_events).grid(row=2, column=1, columnspan=3, sticky="w", **pad)
 
         self.rl_text_shown = tk.BooleanVar(value=bool(self.vars["rl_text"].get().strip()))
-        toggle = ttk.Checkbutton(f, text="Or paste a list instead (lines like: Superman #1-176, #0, Annual #1-12)",
-                                 variable=self.rl_text_shown, command=self._toggle_rl_text)
-        toggle.grid(row=3, column=1, columnspan=3, sticky="w", **pad)
+        other = ttk.Frame(f)
+        other.grid(row=3, column=1, columnspan=3, sticky="w", **pad)
+        ttk.Checkbutton(other, text="Or paste a list instead (lines like: Superman #1-176, #0, Annual #1-12, or JSON)",
+                        variable=self.rl_text_shown, command=self._toggle_rl_text).pack(side="left")
+        self.rl_json_btn = ttk.Button(other, text="Open JSON file...", command=self._rl_open_json)
+        self.rl_json_btn.pack(side="left", padx=(12, 0))
         self.rl_text = tk.Text(f, height=5, wrap="word", font=("Consolas", 9))
         self.rl_text.insert("1.0", self.vars["rl_text"].get())
         self.rl_text_row = 4
@@ -603,6 +606,7 @@ class App(tk.Tk):
         state = "disabled" if busy else "normal"
         self.start_btn.config(state=state)
         self.rl_load_btn.config(state=state)
+        self.rl_json_btn.config(state=state)
         if hasattr(self, "search_btn"):
             self.search_btn.config(state=state)
         has_plan = self.plan is not None
@@ -785,7 +789,10 @@ class App(tk.Tk):
         text = self.rl_text.get("1.0", "end").strip() if self.rl_text_shown.get() else ""
         if not url and not text:
             messagebox.showerror(APP_NAME, "Paste a Comic Book Reading Orders or League of Comic Geeks link, or tick "
-                                           "'Or paste a list instead' and paste the list.")
+                                           "'Or paste a list instead' and paste the list, or open a JSON file.")
+            return
+        if readinglist.looks_like_json(text):       # JSON has everything in it: no website needed
+            self._rl_load_json(lambda: text)
             return
         events = bool(self.rl_events.get())
 
@@ -797,6 +804,19 @@ class App(tk.Tk):
                     first = text.strip().splitlines()[0].strip()
                     name = first if "#" not in first and len(first) < 80 else "Reading List"
                     plan = readinglist.load_from_text(page, text, name)
+            readinglist.save_plan(plan)
+            self.on_ui(lambda: self._show_plan(plan))
+            print("\nNext: click '2. Find on Batcave'.")
+        self._run(job)
+
+    def _rl_open_json(self):
+        path = filedialog.askopenfilename(title="Open a reading list", filetypes=[("JSON", "*.json"), ("All files", "*.*")])
+        if path:
+            self._rl_load_json(lambda: readinglist.read_json_file(path), os.path.splitext(os.path.basename(path))[0])
+
+    def _rl_load_json(self, read, name="Reading List"):
+        def job():
+            plan = readinglist.load_from_json(read(), name)
             readinglist.save_plan(plan)
             self.on_ui(lambda: self._show_plan(plan))
             print("\nNext: click '2. Find on Batcave'.")

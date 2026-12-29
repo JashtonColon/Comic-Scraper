@@ -1,8 +1,8 @@
 """Reading lists: turn a League of Comic Geeks list, a comicbookreadingorders.com reading
-order (or pasted list text) into one download where every issue lands in a single folder, numbered in reading order.
+order (or pasted list text, or JSON) into one download where every issue lands in a single folder, numbered in reading order.
 
 Steps (the app window runs each one for you):
-  1. load_from_link / load_from_text  -> a Plan: every issue in order, grouped by series
+  1. load_from_link / _text / _json   -> a Plan: every issue in order, grouped by series
   2. find_on_batcave                  -> for each series, the matching Batcave series page
   3. download                         -> scans each matched series once (cached), then
                                          downloads the issues in reading order
@@ -618,6 +618,334 @@ def load_from_text(page, text, name="Reading List"):
     plan = merge_saved_matches(plan)
     split_volumes(page, plan)
     return plan
+
+
+# ---- JSON lists (a .json file, or JSON in the paste box) ----
+
+_J_NAME = ("name", "list_name", "reading_list_name", "title")
+_J_SERIES = ("series", "series_name", "series_title", "comic", "book")
+_J_TITLE = ("title", "full_title", "issue_title", "name")
+_J_NUMBER = ("number", "num", "issue", "issue_number", "issue_num", "issue_no", "no")
+_J_NUMBERS = ("issues", "numbers", "issue_numbers", "range", "issue_range")
+_J_LISTS = ("items", "issues", "comics", "reading_order", "reading_list", "order", "list", "entries", "books",
+            "series", "sections", "parts", "arcs", "events", "phases", "chapters", "lists")
+_J_START = ("series_year", "start_year", "volume_year", "year_began", "series_start")
+_J_DATE = ("date", "release_date", "cover_date", "store_date", "published", "publication_date", "released", "year")
+_J_POS = ("pos", "position", "order", "reading_order", "index")
+_J_YEAR_RE = re.compile(r"\b(19[3-9]\d|20[0-4]\d)\b")
+_J_MAX_RANGE = 5000
+
+
+def looks_like_json(text):
+    return bool(re.match(r"\s*\ufeff?\s*(?:```|\{|\[\s*[\[{\"\]])", text or ""))
+
+
+def parse_json(text):
+    """The data in some JSON text. Allows a ```json fence around it and a comma after the last entry."""
+    text = text.replace("\ufeff", "").strip()
+    text = re.sub(r"^```\w*\s*|\s*```$", "", text)
+    try:
+        return json.loads(text)
+    except ValueError as e:
+        try:
+            return json.loads(re.sub(r",(\s*[}\]])", r"\1", text))
+        except ValueError:
+            raise ValueError(f"That JSON has a mistake at line {e.lineno}, column {e.colno}: {e.msg}.") from None
+
+
+def read_json_file(path):
+    with open(path, "rb") as f:
+        raw = f.read()
+    encoding = "utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"    # Notepad can save either
+    try:
+        return raw.decode(encoding)
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", errors="replace")
+
+
+def _j_get(d, keys, kinds=(str, int, float)):
+    """The first of `keys` that d has a usable value for. Keys must already be lower_case (see _j_keys)."""
+    for k in keys:
+        v = d.get(k)
+        if isinstance(v, kinds) and not isinstance(v, bool) and v != "":
+            return v.strip() if isinstance(v, str) else v
+    return None
+
+
+def _j_keys(d):
+    """'issueNumber', 'Issue Number' and 'issue-number' all become 'issue_number'."""
+    return {re.sub(r"[\s-]+", "_", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", str(k)).strip()).lower(): v
+            for k, v in d.items()}
+
+
+def _j_year(v):
+    if isinstance(v, str):
+        m = _J_YEAR_RE.search(v)
+        return int(m.group(1)) if m else None
+    if isinstance(v, (int, float)) and 1930 <= v < 2050:
+        return int(v)
+    return None
+
+
+def _j_date(d):
+    """An entry's release date as a timestamp. A year alone means 1 January, as in cbro_plan."""
+    v = _j_get(d, _J_DATE)
+    if v is None:
+        return None
+    if isinstance(v, (int, float)) and abs(v) > 100000:         # already a timestamp (our own saved lists)
+        return int(v / 1000) if abs(v) > 1e11 else int(v)
+    m = re.match(r"(\d{4})-(\d{1,2})(?:-(\d{1,2}))?", v) if isinstance(v, str) else None
+    try:
+        when = (int(m.group(1)), int(m.group(2)), int(m.group(3) or 1)) if m else (_j_year(v), 1, 1)
+        return int(datetime.datetime(*when, tzinfo=datetime.timezone.utc).timestamp())
+    except (TypeError, ValueError):
+        return None
+
+
+def _j_numbers(v):
+    """Issue numbers written as 5, "1-6, 8, Annual #1", [1, 2, "4-6"] or {"from": 1, "to": 6}
+    -> [(annual, number), ...]. None if it isn't issue numbers (e.g. it's a title)."""
+    if isinstance(v, bool) or v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return [(False, norm_num(int(v) if v == int(v) else v))]
+    if isinstance(v, dict):
+        d = _j_keys(v)
+        a, b = _j_get(d, ("from", "start", "first")), _j_get(d, ("to", "end", "last"))
+        return _j_numbers(f"{a}-{b}") if a is not None and b is not None else None
+    if isinstance(v, list):
+        out = []
+        for x in v:
+            nums = _j_numbers(x)
+            if nums is None:
+                return None
+            out += nums
+        return out
+    if re.fullmatch(r"\s*#?\d{1,3}(,000)+\s*", v):          # "1,000,000"
+        v = v.replace(",", "")
+    out = []
+    for seg in re.split(r"[,;&]", v):
+        seg = seg.strip()
+        if not seg:
+            continue
+        m = re.fullmatch(r"(annuals?\s*)?#?\s*(-?\d[\w./]*|one million)(?:\s*(?:-|\u2013|\u2014|to)\s*#?\s*(\d+))?",
+                         seg, re.I)
+        if not m:
+            return None
+        annual, a, b = bool(m.group(1)), m.group(2), m.group(3)
+        if b and a.isdigit():
+            if not 0 <= int(b) - int(a) <= _J_MAX_RANGE:
+                raise ValueError(f"'{seg}' isn't a usable range of issues.")
+            out += [(annual, str(n)) for n in range(int(a), int(b) + 1)]
+        else:
+            out.append((annual, norm_num(a)))
+    return out or None
+
+
+def _j_series(series, start=None):
+    """'Avengers (2012-2015)' -> ('Avengers', 2012)"""
+    m = re.match(r"^(.+?)\s*\(\s*((?:19|20)\d\d)(?:\s*[-\u2013]\s*(?:(?:19|20)\d\d|present)?)?\s*\)$", series, re.I)
+    return (m.group(1), start or int(m.group(2))) if m else (series, start)
+
+
+def _j_rows(series, start, numbers, date):
+    series, start = _j_series(series, start)
+    if numbers is None:
+        return [{"series": series, "num": None, "start": start, "date": date}]
+    return [{"series": series + (" Annual" if annual and not is_annual(series) else ""), "num": num,
+             "start": start, "date": date} for annual, num in numbers]
+
+
+def _j_text(text, bare_ok=True, start=None, date=None):
+    """'Superman #1', 'Superman (1987) #1-6, Annual #1', 'Superman #1 (1987)', or a one-shot's name."""
+    text = re.sub(r"\s+", " ", text).strip()
+    if "#" not in text:
+        return _j_rows(text, start, None, date) if text and bare_ok else []
+    m = re.match(r"^(.*#.*?)\s*\(([^()]*)\)$", text)          # the issue's own date, at the end
+    if m and _j_year(m.group(2)):
+        text = m.group(1)
+        date = date or _j_date({"date": m.group(2)})
+    series, _, rest = text.partition("#")
+    numbers = _j_numbers("#" + rest)
+    if numbers is None:                                       # "Superman #1: Legacy"
+        m = re.match(r"\s*(\d[\w./]*?)(?=[\s:]|$)", rest)
+        numbers = _j_numbers(m.group(1)) if m else None
+    if not series.strip() or numbers is None:
+        return []
+    return _j_rows(series.strip().rstrip(","), start, numbers, date)
+
+
+def _j_walk(node, skipped, parent=None, loose=True):
+    """Every issue in `node`, in order. parent: (series, start year) that bare numbers belong to."""
+    if isinstance(node, list):
+        dicts = [_j_keys(x) for x in node if isinstance(x, dict)]
+        places = [_j_get(d, _J_POS, (int, float)) for d in dicts]
+        if dicts and len(dicts) == len(node) and None not in places and len(set(places)) == len(places):
+            node = [x for _, x in sorted(zip(places, node), key=lambda p: p[0])]
+        out = []
+        for x in node:
+            rows = _j_walk(x, skipped, parent, loose)
+            if not rows and not isinstance(x, (list, type(None))):
+                skipped.append(json.dumps(x, ensure_ascii=False)[:70])
+            out += rows
+        return out
+    if isinstance(node, (str, int, float)) and not isinstance(node, bool):
+        numbers = _j_numbers(node) if parent else None
+        if numbers:
+            return _j_rows(parent[0], parent[1], numbers, None)
+        return _j_text(node, loose) if isinstance(node, str) else []
+    if not isinstance(node, dict):
+        return []
+
+    d = _j_keys(node)
+    series, title = _j_get(d, _J_SERIES, (str,)), _j_get(d, _J_TITLE, (str,))
+    if not series and isinstance(d.get("series"), dict):          # {"series": {"name": "Superman", "year": 1987}}
+        inner = _j_keys(d["series"])
+        series = _j_get(inner, _J_TITLE, (str,))
+        d.setdefault("series_year", _j_get(inner, _J_START + ("year",)))
+    start, volume = _j_year(_j_get(d, _J_START)), _j_get(d, ("volume", "vol"))
+    if volume is not None:
+        if _j_year(volume):
+            start = start or _j_year(volume)
+        elif series and re.fullmatch(r"\d+", str(volume)) and not VOLUME_RE.search(series):
+            series += f" Vol. {volume}"
+    date = _j_date(d)
+
+    number = _j_get(d, _J_NUMBER)
+    if number is not None:                                        # one issue (or "issue": "1-6")
+        numbers = _j_numbers(number)
+        if numbers is None:
+            return _j_text(str(number), False, start, date)       # {"issue": "Superman #1"}
+        if d.get("annual") is True:
+            numbers = [(True, n) for _, n in numbers]
+        if not series and parent:                                 # its title is only the story's name
+            series, start = parent[0], start or parent[1]
+        if not series and title:
+            series = title.split("#")[0].strip()
+        return _j_rows(series, start, numbers, date) if series else []
+
+    for k in _J_NUMBERS:                                          # a run: {"series": "Superman", "issues": "1-6"}
+        numbers = _j_numbers(d.get(k)) if d.get(k) not in (None, "", []) else None
+        if numbers and (series or title):
+            # here "year" is the series' year, which picks the volume; it isn't every issue's date
+            return _j_rows(series or title, start or _j_year(_j_get(d, _J_DATE)), numbers, None)
+
+    # a list inside: a section of the order, or a series whose issues have their own details
+    own = (series, start or _j_year(_j_get(d, _J_DATE))) if series else None
+    for k in _J_LISTS:
+        v = d.get(k)
+        if isinstance(v, list) and v:
+            mine = own
+            if not mine and title and not any(
+                    isinstance(x, dict) and (_j_get(_j_keys(x), _J_SERIES + _J_TITLE, (str,)) or
+                                             isinstance(_j_keys(x).get("series"), dict)) for x in v):
+                mine = _j_series(title, start or _j_year(_j_get(d, _J_DATE)))
+            rows = _j_walk(v, skipped, mine, True)
+            if rows:
+                return rows
+        elif isinstance(v, dict) and k != "series":
+            rows = _j_walk(v, skipped, None, True)
+            if rows:
+                return rows
+
+    for text in (title, series):                                  # {"title": "Superman #1", "year": 1987}
+        if text and "#" in text:
+            return _j_text(text, True, start or (_j_series(series)[1] if series else None), date)
+    if series or title:
+        return _j_text(series or title, True, start, date)
+
+    # {"Superman": "1-10", "Batman (2011)": [1, 2]}, or lists under names of their own
+    out = []
+    for k, v in node.items():
+        numbers = _j_numbers(v) if isinstance(v, (str, list)) else None     # a bare 5 is more likely a count
+        if numbers:
+            if not re.fullmatch(r"(?i)version|date|updated|total|count|year|id|issue_?count", str(k)):
+                out += _j_rows(str(k).strip(), None, numbers, None)
+        elif isinstance(v, (list, dict)):
+            out += _j_walk(v, [], None, False)
+    return out
+
+
+def _j_split_volumes(rows):
+    """"Avengers #1" from 1963 and from 2012 are different series. When every issue has a year,
+    going back to #1 (or repeating a number) in a later year starts a new volume."""
+    by_series = {}
+    for r in rows:
+        if not r["start"]:
+            by_series.setdefault(r["series"].lower(), []).append(r)
+    for mine in by_series.values():
+        if any(r["num"] is None or not r["date"] for r in mine):
+            continue
+
+        def order(r):
+            return year_of(r["date"]), float(r["num"]) if re.fullmatch(r"-?\d+(\.\d+)?", r["num"]) else 0
+        volumes, seen = [], set()
+        for r in sorted(mine, key=order):
+            if not volumes or r["num"] in seen or (r["num"] == "1" and year_of(volumes[-1][0]["date"]) != year_of(r["date"])):
+                volumes.append([])
+                seen = set()
+            volumes[-1].append(r)
+            seen.add(r["num"])
+        if len(volumes) > 1:
+            for v in volumes:
+                for r in v:
+                    r["start"] = year_of(v[0]["date"])
+
+
+def load_from_json(text, name="Reading List"):
+    """Build the reading list from JSON, in the JSON's own order. Needs no website.
+    name: used when the JSON doesn't name the list itself."""
+    data = parse_json(text)
+    skipped = []
+    rows = _j_walk(data, skipped)
+    if isinstance(data, dict):
+        if len(rows) == 1 and rows[0]["num"] is None and not any(isinstance(v, (list, dict)) for v in data.values()):
+            rows = []                   # {"name": "My list"} is a list with nothing in it
+        d = _j_keys(data)
+        if not any(d.get(k) is not None for k in _J_NUMBER):
+            name = _j_get(d, _J_NAME, (str,)) or name
+    # the same issue twice is one download
+    unique, seen = [], set()
+    for r in rows:
+        key = (r["series"].lower(), r["num"], r["start"], year_of(r["date"]))
+        plain = (key[0], key[1])        # listed again without its year: still the same issue
+        if key not in seen and not (plain in seen and not r["start"] and not r["date"]):
+            seen.update((key, plain))
+            unique.append(r)
+    if not unique:
+        raise ValueError("Couldn't find any comics in that JSON. It can look like this:\n"
+                         '{"name": "My list", "issues": ["Superman #1", {"series": "Batman", "number": 2, "year": 2011}]}')
+    _j_split_volumes(unique)
+
+    plan = {"name": name, "source": {"type": "json"}, "items": [], "groups": {}}
+    names = {}                          # "superman" and "Superman" are one row
+    for pos, r in enumerate(unique, 1):
+        start = r["start"]
+        key = names.setdefault((r["series"].lower(), start), f"{r['series']} ({start})" if start else r["series"])
+        title = r["series"] + (f" #{r['num']}" if r["num"] is not None else "")
+        plan["items"].append({"pos": pos, "title": title, "series": key, "num": r["num"] or "1",
+                              "date": r["date"], "href": ""})
+        g = plan["groups"].setdefault(key, {
+            "name": key, "annual": is_annual(r["series"]), "count": 0, "first_href": "",
+            "year": start or year_of(r["date"]), "include": not COLLECTED_RE.search(title), "match": None,
+            "candidates": [], "status": "", "volumes_checked": VOLUME_VERSION})
+        plain = re.sub(r"\s+", " ", VOLUME_RE.sub(" ", r["series"])).strip() or r["series"]
+        if plain != key:
+            g["title"] = plain          # what to search for
+        g["count"] += 1
+    add_issue_years(plan)
+    for (_, start), key in names.items():
+        g = plan["groups"][key]
+        if start:                       # the volume was given, so it decides the match
+            g["first_year"] = start
+            g["last_year"] = max(start, g["last_year"] or start)
+    print(f"Found {len(plan['items'])} issues across {len(plan['groups'])} series in the JSON.")
+    if len(rows) > len(unique):
+        print(f"   {len(rows) - len(unique)} repeated issues were left out.")
+    if skipped:
+        problem(f"   Couldn't read {len(skipped)} entries: " + ", ".join(skipped[:5])
+                + (" ..." if len(skipped) > 5 else ""))
+    return merge_saved_matches(plan)
 
 
 # =====================================================================

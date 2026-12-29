@@ -459,13 +459,16 @@ def rl_load(settings_json, url, text):
 
     def job():
         global PLAN
-        with S.browser_session() as (page, context, ua):
-            if url:
-                plan = RL.load_from_link(page, url, events=bool(s.get("rl_events")))
-            else:
-                first = text.splitlines()[0].strip()
-                name = first if "#" not in first and len(first) < 80 else "Reading List"
-                plan = RL.load_from_text(page, text, name)
+        if RL.looks_like_json(text) and not url:        # JSON has everything in it: no website needed
+            plan = RL.load_from_json(text)
+        else:
+            with S.browser_session() as (page, context, ua):
+                if url:
+                    plan = RL.load_from_link(page, url, events=bool(s.get("rl_events")))
+                else:
+                    first = text.splitlines()[0].strip()
+                    name = first if "#" not in first and len(first) < 80 else "Reading List"
+                    plan = RL.load_from_text(page, text, name)
         RL.save_plan(plan)
         PLAN = plan
         _event("table")

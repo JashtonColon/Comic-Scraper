@@ -77,12 +77,34 @@ The **Reading list** tab downloads a whole reading order into one folder, number
      gets its own folder, because everything after an event is numbered differently).
    - or a **League of Comic Geeks** list (e.g. `https://leagueofcomicgeeks.com/profile/magisterp/lists/20923/superman-post-crisis-1986-2002`),
    or tick **Or paste a list instead** and paste lines like `Superman #1-176, #0, #1m, Annual #1-12`
-   (those are put in release order using League of Comic Geeks dates).
+   (those are put in release order using League of Comic Geeks dates), or use a **JSON** list (see below).
 2. **Load list**, then **Find on Batcave**. Orange rows are probable matches worth checking, red rows
    weren't found: double-click a row to pick another result, search again, or paste the series page.
    Untick **Get** to skip a series (collected editions like Omnibus/TP start unticked).
 3. **Download all**. Already-downloaded issues are skipped, so you can stop and continue later.
    `Reading order.txt` and `Missing issues.txt` are written into the folder.
+
+### JSON lists
+
+Click **Open JSON file...**, or paste JSON into the paste box (on Android too). It loads right away, in the
+order the JSON has. Entries can be written any of these ways, mixed in one list:
+
+```json
+{
+  "name": "My reading order",
+  "issues": [
+    "Superman #1",
+    "Superman #2-6, Annual #1",
+    {"series": "Batman", "number": 1, "year": 2011},
+    {"series": "Action Comics", "year": 1938, "issues": "584-600"}
+  ]
+}
+```
+
+`year` helps pick the right volume when a series has several. On a single issue it's the year the issue came
+out; on a run of issues it's the year the series started. A plain list (`["Superman #1", ...]`), sections with
+their own `issues`, and `{"Superman": "1-10", "Batman": [1, 2]}` work too. Without a `name`, the list is named
+after the file.
 
 ## Site rules (rules/sites.json)
 
